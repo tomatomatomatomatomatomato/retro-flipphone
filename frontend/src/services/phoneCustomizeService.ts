@@ -1,6 +1,4 @@
 import {
-  directions,
-  decorationSurfaces,
   frontStickerXRange,
   isFrontSurface,
   surfaceForView,
@@ -12,6 +10,7 @@ import {
 } from '../domain/phone'
 import { catalogRepository } from '../repositories/catalogRepository'
 import { phoneRepository } from '../repositories/phoneRepository'
+import { hasValidPlacements, isRecord } from '../domain/phoneValidation'
 
 export const catalog = catalogRepository.getCatalog()
 export const initialDecoration = (): PhoneDecoration => ({
@@ -20,16 +19,6 @@ export const initialDecoration = (): PhoneDecoration => ({
   wallpaperId: 'sky',
   stickers: [],
 })
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null
-const inCatalog = (items: readonly { id: string }[], id: unknown) =>
-  items.some((item) => item.id === id)
-const finiteInRange = (value: unknown, min: number, max: number) =>
-  typeof value === 'number' &&
-  Number.isFinite(value) &&
-  value >= min &&
-  value <= max
-
 type LegacyDraft = Omit<PhoneDraft, 'version' | 'decoration'> & {
   version: 1
   decoration: Omit<PhoneDecoration, 'stickers'> & {
@@ -45,40 +34,7 @@ function isDraft(value: unknown): value is PhoneDraft | LegacyDraft {
     !Number.isFinite(Date.parse(value.savedAt))
   )
     return false
-  const phone = value.decoration
-  if (
-    !isRecord(phone) ||
-    !inCatalog(catalog.designs, phone.designId) ||
-    !inCatalog(catalog.colors, phone.colorId) ||
-    !inCatalog(catalog.wallpapers, phone.wallpaperId) ||
-    !Array.isArray(phone.stickers) ||
-    phone.stickers.length > 100
-  )
-    return false
-  const ids = new Set<string>()
-  return phone.stickers.every((sticker: unknown) => {
-    if (!isRecord(sticker)) return false
-    const onFront = value.version === 2 &&
-      (sticker.surface === 'front-top' || sticker.surface === 'front-bottom')
-    // A draft may contain an edge position saved before switching to a wider design.
-    const range = onFront ? frontStickerXRange('slim') : { min: 0, max: 100 }
-    if (
-      typeof sticker.id !== 'string' ||
-      !sticker.id ||
-      ids.has(sticker.id) ||
-      !inCatalog(catalog.stickers, sticker.catalogId) ||
-      !(value.version === 1
-        ? directions.some((direction) => direction === sticker.direction)
-        : decorationSurfaces.some((surface) => surface === sticker.surface)) ||
-      !finiteInRange(sticker.x, range.min, range.max) ||
-      !finiteInRange(sticker.y, 0, 100) ||
-      !finiteInRange(sticker.rotation, -180, 180) ||
-      (sticker.size !== undefined && !finiteInRange(sticker.size, stickerSize.min, stickerSize.max))
-    )
-      return false
-    ids.add(sticker.id)
-    return true
-  })
+  return hasValidPlacements(value.decoration, value.version)
 }
 
 export function loadPhone(): {

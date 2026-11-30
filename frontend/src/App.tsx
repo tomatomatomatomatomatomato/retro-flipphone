@@ -1,5 +1,6 @@
 ﻿import { useState } from 'react'
 import { useAuth } from './auth/useAuth'
+import { usePhoneStorage } from './auth/usePhoneStorage'
 import { AuthControls, UserInfoPanel } from './components/UserInfoPanel'
 import { PhonePreview } from './components/PhonePreview'
 import { MessageCenter } from './components/MessageCenter'
@@ -13,9 +14,7 @@ import {
 import {
   catalog,
   createSticker,
-  loadPhone,
   moveSticker,
-  savePhone,
 } from './services/phoneCustomizeService'
 import './App.css'
 
@@ -23,25 +22,33 @@ type Tool = 'color' | 'sticker' | 'wallpaper'
 type Page = 'home' | 'customize' | 'messages'
 function App() {
   const auth = useAuth()
-  const [loaded] = useState(loadPhone)
-  const [phone, setPhone] = useState(loaded.decoration)
   const [page, setPage] = useState<Page>('home')
+  const accountId = auth.user ? auth.accountId : undefined
+  const workspaceKey = accountId ?? (auth.signedIn ? 'pending' : 'guest')
+  return <Workspace key={workspaceKey} {...{ auth, accountId, page, setPage }} />
+}
+
+function Workspace({ auth, accountId, page, setPage }: {
+  auth: ReturnType<typeof useAuth>
+  accountId: string | undefined
+  page: Page
+  setPage: (page: Page) => void
+}) {
+  const storage = usePhoneStorage(accountId, auth.signedIn)
+  const { decoration: phone, savedAt, dirty } = storage
+  const notice = auth.signedIn && !accountId ? auth.message : storage.notice
   const [direction, setDirection] = useState<Direction>('front')
   const [tool, setTool] = useState<Tool>('color')
   const [zoom, setZoom] = useState(90)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [savedAt, setSavedAt] = useState(loaded.savedAt)
-  const [dirty, setDirty] = useState(false)
-  const [notice, setNotice] = useState(loaded.notice)
   const editing = page === 'customize'
+  const canEdit = storage.status === 'ready'
   const selected = phone.stickers.find((sticker) => sticker.id === selectedId)
   const design = catalog.designs.find((item) => item.id === phone.designId)!
   function updatePhone(
     next: PhoneDecoration | ((previous: PhoneDecoration) => PhoneDecoration),
   ) {
-    setPhone(next)
-    setDirty(true)
-    setNotice('편집 중입니다. 임시 저장을 눌러 변경 내용을 보관하세요.')
+    storage.update(next)
   }
   function removeSticker(id: string) {
     updatePhone((previous) => ({
@@ -56,29 +63,12 @@ function App() {
     if (next === 'home') setDirection('front')
   }
   function beforeLogin() {
-    if (!dirty) return true
-    try {
-      setSavedAt(savePhone(phone))
-      setDirty(false)
-      return true
-    } catch {
-      setNotice(
-        '폰 임시 저장에 실패해 로그인 이동을 중단했습니다. 저장 설정을 확인해 주세요.',
-      )
-      return false
-    }
+    return !dirty || storage.saveGuest(true)
   }
-  function save() {
-    try {
-      setSavedAt(savePhone(phone))
-      setDirty(false)
-      setNotice('임시 저장했습니다. 이 브라우저에서 다시 열면 복원됩니다.')
-      navigate('home')
-    } catch {
-      setNotice(
-        '임시 저장에 실패했습니다. 편집 내용은 유지됩니다. 브라우저 저장 공간·설정을 확인한 후 다시 시도해 주세요.',
-      )
-    }
+  async function save() {
+    if (!canEdit) return
+    const saved = accountId ? await storage.saveToAccount(phone) : storage.saveGuest()
+    if (saved) navigate('home')
   }
   return (
     <div className="site-shell">
@@ -162,7 +152,7 @@ function App() {
                 phone={phone}
                 direction={direction}
                 zoom={zoom}
-                editable={editing}
+                editable={editing && canEdit}
                 selectedId={selectedId}
                 onSelect={setSelectedId}
                 onMove={(id, x, y) =>
@@ -196,6 +186,7 @@ function App() {
                 <div className="panel-heading">
                   <h3>꾸미기 도구</h3>
                 </div>
+                <fieldset className="phone-editor-fields" disabled={!canEdit}>
                 <div className="editor-content">
                   <h4>
                     디자인 선택
@@ -410,10 +401,11 @@ function App() {
                     </p>
                   </div>
                 </div>
+                </fieldset>
                 <div className="editor-actions">
                   <button onClick={() => navigate('home')}>메인으로</button>
-                  <button className="primary" onClick={save}>
-                    임시 저장하기
+                  <button className="primary" disabled={!canEdit || (!!accountId && !dirty)} onClick={() => void save()}>
+                    {auth.signedIn ? '계정에 저장' : '임시 저장하기'}
                   </button>
                 </div>
               </section>
@@ -423,7 +415,7 @@ function App() {
                 <section className="panel">
                   <div className="panel-heading">
                     <h3>내 폰 꾸미기</h3>
-                    <span>브라우저 보관</span>
+                    <span>{auth.signedIn ? '계정 보관' : '브라우저 보관'}</span>
                   </div>
                   <div className="home-decoration">
                     <span
@@ -455,7 +447,9 @@ function App() {
                     <span>
                       {dirty
                         ? '저장하지 않은 변경 사항이 있습니다.'
-                        : savedAt
+                        : auth.signedIn
+                          ? (savedAt ? '계정에 저장한 폰을 보고 있습니다.' : '계정 저장본이 아직 표시되지 않았습니다.')
+                          : savedAt
                           ? '임시 저장한 폰을 보고 있습니다.'
                           : '아직 임시 저장한 폰이 없습니다.'}
                     </span>
@@ -481,6 +475,16 @@ function App() {
             <span aria-hidden="true">ⓘ</span>
             {notice}
           </div>
+          {storage.canImport && (
+            <div className="home-actions">
+              <button onClick={storage.importGuest}>이 브라우저 초안을 계정에 가져오기</button>
+            </div>
+          )}
+          {accountId && (storage.status === 'loadError' || storage.status === 'conflict') && (
+            <div className="home-actions">
+              <button onClick={storage.reloadAccount}>계정 꾸미기 다시 불러오기</button>
+            </div>
+          )}
         </main>}
       </div>
     </div>

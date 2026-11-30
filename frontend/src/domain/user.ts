@@ -11,4 +11,5 @@ export interface AuthState {
   message: string
   signedIn: boolean
   busy: boolean
+  accountId?: string
 }

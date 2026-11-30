@@ -49,6 +49,7 @@ function clearCallbackUrl() {
 async function acceptSession(next: Session | null, force = false) {
   if (signingOut) return
   if (!force && next?.access_token && next.access_token === activeToken) return
+  const keepReady = !force && state.status === 'ready' && next?.user.id === state.accountId
   session = next
   const run = invalidate()
   if (!next) {
@@ -64,7 +65,7 @@ async function acceptSession(next: Session | null, force = false) {
   activeToken = next.access_token
   request = new AbortController()
   const signal = request.signal
-  publish({
+  if (!keepReady) publish({
     status: 'loading',
     user: null,
     signedIn: true,
@@ -108,6 +109,7 @@ async function acceptSession(next: Session | null, force = false) {
     if (sequence === run)
       publish({
         status: 'ready',
+        accountId: next.user.id,
         user,
         signedIn: true,
         busy: false,
@@ -136,6 +138,11 @@ export const authService = {
     }
   },
   getSnapshot: () => state,
+  getAccountAccessToken(accountId: string) {
+    if (state.status !== 'ready' || state.accountId !== accountId || session?.user.id !== accountId)
+      throw new Error('계정에 다시 로그인해 주세요.')
+    return session.access_token
+  },
   getAccessToken(userNumber: string) {
     if (state.status !== 'ready' || state.user?.userNumber !== userNumber || !session)
       throw new Error('문자함을 사용하려면 다시 로그인해 주세요.')

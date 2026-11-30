@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import type { PhoneDecoration } from '../src/domain/phone.js'
 
 const storageKey = 'sb-auth-test-auth-token'
 const userId = '11111111-1111-4111-8111-111111111111'
@@ -61,6 +62,143 @@ async function goodApi(page: Page) {
     }),
   )
 }
+
+function accountPhoneFixture() {
+  const phones = new Map<string, { revision: number; savedAt: string; decoration: PhoneDecoration }>()
+  const fixture = {
+    phones,
+    failNextSave: false,
+    async install(page: Page, accountId: string, userNumber: string) {
+      await seed(page, accountId)
+      await authRoutes(page)
+      await page.route('http://localhost:8788/api/**', async (route) => {
+        const request = route.request()
+        const token = request.headers().authorization?.split('.')[1] ?? ''
+        const { sub } = JSON.parse(Buffer.from(token, 'base64url').toString()) as { sub: string }
+        expect(sub).toBe(accountId)
+        if (new URL(request.url()).pathname === '/api/users/me')
+          return route.fulfill({ json: { user: { userNumber, creditBalance: 0 } } })
+
+        const existing = phones.get(sub)
+        if (request.method() === 'GET') return route.fulfill({ json: { phone: existing ?? null } })
+        expect(request.method()).toBe('PUT')
+        const { revision, decoration } = request.postDataJSON() as { revision: number; decoration: PhoneDecoration }
+        if (fixture.failNextSave) {
+          fixture.failNextSave = false
+          return route.fulfill({ status: 503, json: {} })
+        }
+        if ((existing?.revision ?? 0) !== revision)
+          return route.fulfill({ status: 409, json: {} })
+        const phone = { revision: revision + 1, decoration, savedAt: '2026-12-01T00:00:00.000Z' }
+        phones.set(sub, phone)
+        return route.fulfill({ json: { phone } })
+      })
+    },
+  }
+  return fixture
+}
+
+test('account phone survives relogin and isolated browser storage, including a wrapped sticker', async ({ page, browser, baseURL }) => {
+  const fixture = accountPhoneFixture()
+  const otherWindow = await browser.newPage({ baseURL })
+  const accountB = await browser.newPage({ baseURL })
+  const draftKey = 'retro-flipphone.draft.v1'
+  const button = (target: Page, name: string) => target.getByRole('button', { name, exact: true })
+  try {
+    await fixture.install(page, userId, '12345678')
+    await fixture.install(otherWindow, userId, '12345678')
+    await fixture.install(accountB, '22222222-2222-4222-8222-222222222222', '23456789')
+    await page.goto('/')
+    await button(page, '폰꾸미기').click()
+    await button(page, '왼쪽').click()
+    await button(page, '스티커').click()
+    await button(page, '리본 스티커 추가').click()
+    const fragments = (target: Page) => target.locator('[data-sticker-id]')
+    await expect(fragments(page)).toHaveCount(2)
+
+    fixture.failNextSave = true
+    await button(page, '계정에 저장').click()
+    await expect(page.getByText('계정 저장을 확인하지 못했습니다.', { exact: false })).toBeVisible()
+    await expect(fragments(page)).toHaveCount(2)
+    expect(fixture.phones.has(userId)).toBe(false)
+    await button(page, '계정에 저장').click()
+    await expect(page.getByText('계정에 저장했습니다.')).toBeVisible()
+    expect(fixture.phones.get(userId)?.decoration.stickers).toHaveLength(1)
+    expect(await page.evaluate((key) => localStorage.getItem(key), draftKey)).toBeNull()
+
+    await otherWindow.goto('/')
+    await expect(otherWindow.getByText('계정에서 저장한 폰을 불러왔습니다.')).toBeVisible()
+    await button(otherWindow, '왼쪽').click()
+    await expect(fragments(otherWindow)).toHaveCount(2)
+    expect(await otherWindow.evaluate((key) => localStorage.getItem(key), draftKey)).toBeNull()
+
+    await button(page, '로그아웃').click()
+    await expect(button(page, 'Google 로그인')).toBeEnabled()
+    await expect(fragments(page)).toHaveCount(0)
+    await page.evaluate(({ key, session }) => localStorage.setItem(key, JSON.stringify(session)), {
+      key: storageKey, session: fixtureSession(),
+    })
+    await page.reload()
+    await expect(page.getByText('계정에서 저장한 폰을 불러왔습니다.')).toBeVisible()
+    await button(page, '왼쪽').click()
+    await expect(fragments(page)).toHaveCount(2)
+
+    await accountB.goto('/')
+    await expect(accountB.getByText('계정에 저장된 꾸미기가 없습니다.')).toBeVisible()
+    await expect(fragments(accountB)).toHaveCount(0)
+    expect(fixture.phones.size).toBe(1)
+  } finally {
+    await Promise.all([otherWindow.close(), accountB.close()])
+  }
+})
+
+test('browser draft is imported only after confirmation and server storage wins thereafter', async ({ page }) => {
+  const fixture = accountPhoneFixture()
+  await fixture.install(page, userId, '12345678')
+  const draftKey = 'retro-flipphone.draft.v1'
+  const guest = {
+    version: 1, savedAt: '2026-11-01T00:00:00.000Z',
+    decoration: {
+      designId: 'slim', colorId: 'mint', wallpaperId: 'night',
+      stickers: [{ id: 'old-star', catalogId: 'star', direction: 'front', x: 50, y: 80, rotation: 30 }],
+    },
+  }
+  await page.addInitScript(({ key, guest }) => localStorage.setItem(key, JSON.stringify(guest)), {
+    key: draftKey, guest,
+  })
+  await page.goto('/')
+  const importButton = page.getByRole('button', { name: '이 브라우저 초안을 계정에 가져오기' })
+  await expect(importButton).toBeVisible()
+  await expect(page.locator('[data-sticker-id="old-star"]')).toHaveCount(0)
+  expect(fixture.phones.size).toBe(0)
+  page.once('dialog', (dialog) => void dialog.dismiss())
+  await importButton.click()
+  expect(fixture.phones.size).toBe(0)
+  page.once('dialog', (dialog) => void dialog.accept())
+  await importButton.click()
+  await expect(page.getByText('계정에 저장했습니다.')).toBeVisible()
+  expect(fixture.phones.get(userId)?.decoration.stickers[0].surface).toBe('front-bottom')
+  expect(await page.evaluate((key) => localStorage.getItem(key), draftKey)).toBe(JSON.stringify(guest))
+
+  const saved = fixture.phones.get(userId)!
+  fixture.phones.set(userId, {
+    ...saved, revision: 2, decoration: { ...saved.decoration, designId: 'square', stickers: [] },
+  })
+  await page.getByRole('button', { name: '폰꾸미기', exact: true }).click()
+  await page.getByRole('button', { name: /클래식 폴더/ }).click()
+  await page.getByRole('button', { name: '계정에 저장', exact: true }).click()
+  await expect(page.getByText('다른 창에서 먼저 저장했습니다.', { exact: false })).toBeVisible()
+  expect(fixture.phones.get(userId)?.decoration.designId).toBe('square')
+  page.once('dialog', (dialog) => void dialog.accept())
+  await page.getByRole('button', { name: '계정 꾸미기 다시 불러오기' }).click()
+  await expect(page.getByText('계정에서 저장한 폰을 불러왔습니다.')).toBeVisible()
+  await expect(page.getByRole('button', { name: /스퀘어 폴더/ })).toHaveAttribute('aria-pressed', 'true')
+  await page.reload()
+  await expect(page.getByText('계정에서 저장한 폰을 불러왔습니다.')).toBeVisible()
+  await expect(page.locator('.home-decoration h4')).toHaveText('스퀘어 폴더')
+  await expect(importButton).toHaveCount(0)
+  expect(await page.evaluate((key) => localStorage.getItem(key), draftKey)).toBe(JSON.stringify(guest))
+})
 
 test('messages from account A appear in A’s outbox and B’s inbox after reload', async ({ page, browser, baseURL }) => {
   const bob = await browser.newPage({ baseURL })
@@ -315,7 +453,10 @@ test('token refresh recovers from one expired API request', async ({
   await seed(page)
   await authRoutes(page)
   let requests = 0
-  await page.route('http://localhost:8788/api/**', (route) =>
+  await page.route('http://localhost:8788/api/phone-decoration', (route) =>
+    route.fulfill({ json: { phone: null } }),
+  )
+  await page.route('http://localhost:8788/api/users/me', (route) =>
     ++requests === 1
       ? route.fulfill({ status: 401, json: {} })
       : route.fulfill({

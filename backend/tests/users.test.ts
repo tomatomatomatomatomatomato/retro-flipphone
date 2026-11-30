@@ -89,6 +89,11 @@ before(async () => {
   )
   await db.batch(messagesSchema.split(';').map((sql) => sql.trim()).filter(Boolean)
     .map((sql) => db.prepare(sql)))
+  const phoneSchema = await readFile(
+    new NodeURL('../migrations/0003_create_phone_decorations.sql', import.meta.url),
+    'utf8',
+  )
+  await db.prepare(phoneSchema).run()
   env = {
     DB: db,
     SUPABASE_URL: 'https://test.supabase.co',
@@ -97,11 +102,65 @@ before(async () => {
   }
 })
 beforeEach(async () => {
+  await db.prepare('DELETE FROM phone_decorations').run()
   await db.prepare('DELETE FROM messages').run()
   await db.prepare('DELETE FROM users').run()
 })
 after(async () => {
   await mf?.dispose()
+})
+
+test('account phones are isolated and revision checks protect both creation and updates', async () => {
+  await registerMessageUsers()
+  const path = '/api/phone-decoration'
+  const decoration = {
+    designId: 'slim', colorId: 'pink', wallpaperId: 'night',
+    stickers: [
+      { id: 'wrap', catalogId: 'star', surface: 'front-top', x: -8, y: 21, rotation: 45, size: 145 },
+      { id: 'back', catalogId: 'heart', surface: 'back', x: 0, y: 80, rotation: -90 },
+      { id: 'left', catalogId: 'flower', surface: 'left-side', x: 100, y: 50, rotation: 0, size: 100 },
+      { id: 'right', catalogId: 'music', surface: 'right-side', x: 55, y: 99, rotation: 180, size: 50 },
+    ],
+  }
+  const put = (token: string | undefined, payload: unknown) => handleRequest(
+    new Request(`http://localhost${path}`, {
+      method: 'PUT',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: JSON.stringify(payload),
+    }),
+    env,
+    authFetch,
+  )
+  assert.equal((await call(path)).status, 401)
+  assert.equal((await put(undefined, { decoration, revision: 0 })).status, 401)
+  assert.deepEqual(await (await call(path, 'alice')).json(), { phone: null })
+  assert.equal((await put('alice', { decoration, revision: 1 })).status, 409)
+  assert.equal((await put('alice', { decoration, revision: -1 })).status, 400)
+  assert.equal((await put('alice', {
+    revision: 0, decoration: { ...decoration, stickers: [decoration.stickers[0], decoration.stickers[0]] },
+  })).status, 400)
+  assert.equal((await put('alice', {
+    revision: 0, decoration: { ...decoration, stickers: [{ ...decoration.stickers[0], x: -30 }] },
+  })).status, 400)
+  assert.equal((await put('alice', { decoration, revision: 0, extra: 'x'.repeat(32768) })).status, 413)
+
+  const save = await put('alice', { decoration, revision: 0, auth_user_id: bob })
+  assert.equal(save.status, 200)
+  const saved = await save.json() as { phone: { revision: number; savedAt: string; decoration: unknown } }
+  assert.equal(saved.phone.revision, 1)
+  assert.deepEqual(saved.phone.decoration, decoration)
+  assert.deepEqual(await (await call(path, 'alice')).json(), saved)
+  assert.deepEqual(await (await call(`${path}?auth_user_id=${alice}`, 'bob')).json(), { phone: null })
+  assert.equal((await put('alice', { decoration, revision: 0 })).status, 409)
+
+  const writes = await Promise.all(['blue', 'mint'].map((colorId) =>
+    put('alice', { decoration: { ...decoration, colorId }, revision: 1 })))
+  assert.deepEqual(writes.map((response) => response.status).sort(), [200, 409])
+  const latest = await writes.find((response) => response.ok)!.json() as typeof saved
+  assert.equal(latest.phone.revision, 2)
+  assert.deepEqual(await (await call(path, 'alice')).json(), latest)
+  assert.equal((await put('bob', { decoration, revision: 0 })).status, 200)
+  assert.deepEqual(await (await call(path, 'alice')).json(), latest)
 })
 
 test('Google account A sends to B, with both mailboxes scoped to the verified account', async () => {

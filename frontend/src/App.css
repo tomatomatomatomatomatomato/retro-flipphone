@@ -80,6 +80,12 @@ h2 {
   gap: 18px;
   align-items: start;
 }
+.phone-editor-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .panel {
   border: 1px solid #cddce7;
   overflow: hidden;

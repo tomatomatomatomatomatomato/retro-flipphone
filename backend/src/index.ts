@@ -1,8 +1,10 @@
 import { ApiError, type Env } from './domain/user'
 import { authenticate, type AuthFetch } from './middleware/auth'
 import { MessageRepository } from './repositories/messageRepository'
+import { PhoneDecorationRepository } from './repositories/phoneDecorationRepository'
 import { UserRepository } from './repositories/userRepository'
 import { sendMessage } from './services/messageService'
+import { saveDecoration } from './services/phoneDecorationService'
 import { bootstrapUser } from './services/userService'
 
 const messageRoutes = {
@@ -39,19 +41,20 @@ export async function handleRequest(
     )
   if (origin) headers.set('Access-Control-Allow-Origin', origin)
   headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type')
-  headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS')
   if (request.method === 'OPTIONS')
     return new Response(null, { status: 204, headers })
   const path = new URL(request.url).pathname
+  const phoneRoute = path === '/api/phone-decoration'
   const messageMethod = Object.hasOwn(messageRoutes, path)
     ? messageRoutes[path as keyof typeof messageRoutes]
     : undefined
   try {
-    if (!messageMethod && path !== '/api/users/me' && path !== '/api/users/me/bootstrap')
+    if (!phoneRoute && !messageMethod && path !== '/api/users/me' && path !== '/api/users/me/bootstrap')
       throw new ApiError(404, 'NOT_FOUND', '요청한 API가 없습니다.')
-    const expected = messageMethod ?? (path.endsWith('/bootstrap') ? 'POST' : 'GET')
-    if (request.method !== expected) {
-      headers.set('Allow', `${expected}, OPTIONS`)
+    const expected = phoneRoute ? ['GET', 'PUT'] : [messageMethod ?? (path.endsWith('/bootstrap') ? 'POST' : 'GET')]
+    if (!expected.includes(request.method)) {
+      headers.set('Allow', `${expected.join(', ')}, OPTIONS`)
       throw new ApiError(
         405,
         'METHOD_NOT_ALLOWED',
@@ -66,6 +69,13 @@ export async function handleRequest(
         : await repository.findByAuthId(authId)
     if (!user)
       throw new ApiError(404, 'USER_NOT_FOUND', '사용자 등록이 필요합니다.')
+    if (phoneRoute) {
+      const phones = new PhoneDecorationRepository(env.DB)
+      const phone = request.method === 'PUT'
+        ? await saveDecoration(phones, authId, request)
+        : await phones.find(authId)
+      return json({ phone })
+    }
     if (messageMethod) {
       const messages = new MessageRepository(env.DB)
       if (messageMethod === 'POST') {
@@ -83,7 +93,9 @@ export async function handleRequest(
         : new ApiError(
             503,
             'DATA_UNAVAILABLE',
-            messageMethod
+            phoneRoute
+              ? '계정 꾸미기를 처리하지 못했습니다. 다시 시도해 주세요.'
+              : messageMethod
               ? '문자 요청을 처리하지 못했습니다. 다시 시도해 주세요.'
               : '사용자 정보를 처리하지 못했습니다. 다시 시도해 주세요.',
           )
