@@ -1,0 +1,147 @@
+name: Deploy to Cloudflare
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Cloudflare deployment target
+        type: choice
+        required: true
+        options:
+          - pages
+          - worker
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: cloudflare-deployment
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  pages:
+    name: Deploy Pages
+    if: inputs.target == 'pages'
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci
+        working-directory: frontend
+      - name: Build frontend for Pages
+        working-directory: frontend
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+        run: |
+          node --input-type=module <<'NODE'
+          for (const name of ['VITE_SUPABASE_URL', 'VITE_API_BASE_URL']) {
+            const value = process.env[name]?.trim()
+            const url = URL.parse(value ?? '')
+            if (!url || url.protocol !== 'https:' || url.username || url.password ||
+                url.pathname !== '/' || url.search || url.hash ||
+                ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+                value.includes('YOUR_PROJECT_REF')) {
+              throw new Error(`${name} must be an HTTPS origin for the deployed service`)
+            }
+          }
+          const key = process.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()
+          if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key ?? '') || key.includes('REPLACE_ME')) {
+            throw new Error('VITE_SUPABASE_PUBLISHABLE_KEY must be a Supabase publishable key')
+          }
+          NODE
+          npm run build
+      - name: Install locked Wrangler
+        working-directory: backend
+        run: npm ci
+      - name: Upload to existing Pages project
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PAGES_PRODUCTION_BRANCH: ${{ vars.PAGES_PRODUCTION_BRANCH }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Set the CLOUDFLARE_API_TOKEN secret}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the CLOUDFLARE_ACCOUNT_ID secret}"
+          : "${PAGES_PRODUCTION_BRANCH:?Set PAGES_PRODUCTION_BRANCH to the existing Pages production branch}"
+          if ! curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/retro-flipphone" |
+            jq -e --arg branch "$PAGES_PRODUCTION_BRANCH" '.success and (.result.production_branch == $branch)' >/dev/null; then
+            echo 'Unable to verify the existing Pages project and its production branch.' >&2
+            exit 1
+          fi
+          # Run from frontend so Pages does not pick up the Worker configuration.
+          cd ../frontend
+          ../backend/node_modules/.bin/wrangler pages deploy dist --project-name=retro-flipphone --branch="$PAGES_PRODUCTION_BRANCH"
+
+  worker:
+    name: Deploy Worker
+    if: inputs.target == 'worker'
+    needs: checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci
+      - name: Prepare existing D1 binding
+        env:
+          WORKER_D1_DATABASE_ID: ${{ vars.WORKER_D1_DATABASE_ID }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          import ts from 'typescript'
+
+          const id = process.env.WORKER_D1_DATABASE_ID?.trim()
+          if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id ?? '')) {
+            throw new Error('Set WORKER_D1_DATABASE_ID to the UUID of the existing D1 database')
+          }
+          const path = 'wrangler.jsonc'
+          const { config, error } = ts.parseConfigFileTextToJson(path, readFileSync(path, 'utf8'))
+          const binding = config?.d1_databases?.find(({ binding }) => binding === 'DB')
+          if (error || config?.name !== 'retro-flipphone-api-dev' || !binding) {
+            throw new Error('Expected the retro-flipphone-api-dev Worker with a DB binding')
+          }
+          binding.database_id = id
+          writeFileSync(path, JSON.stringify(config, null, 2))
+          NODE
+      - name: Deploy to existing Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Set the CLOUDFLARE_API_TOKEN secret}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the CLOUDFLARE_ACCOUNT_ID secret}"
+          if ! curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/retro-flipphone-api-dev/settings" |
+            jq -e '.success' >/dev/null; then
+            echo 'Unable to verify the existing Worker.' >&2
+            exit 1
+          fi
+          npx --no-install wrangler deploy --config wrangler.jsonc --keep-vars

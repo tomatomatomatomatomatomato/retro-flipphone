@@ -1,0 +1,56 @@
+﻿:root {
+  font-family: '돋움', Dotum, 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+  color: #435567;
+  background: #edf3f7;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  font-size: 13px;
+  color-scheme: light;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-width: 320px;
+}
+button,
+input {
+  font: inherit;
+}
+button {
+  cursor: pointer;
+  color: inherit;
+  border: 1px solid #becedb;
+  border-radius: 1px;
+  background: #f6f8fb;
+  box-shadow: inset 1px 1px #fff, inset -1px -1px #e3eaf0;
+  padding: 9px 12px;
+}
+button:hover:not(:disabled) {
+  border-color: #649abc;
+  background: #edf6fc;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+button[aria-pressed='true'] {
+  border-color: #6da4c7;
+  color: #285f86;
+  background: #e5f2fc;
+  box-shadow: inset 0 0 0 1px #c6e0f1;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #246fa4;
+  outline-offset: 3px;
+}
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}

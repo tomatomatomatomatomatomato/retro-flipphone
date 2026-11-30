@@ -1,0 +1,473 @@
+﻿import { useState } from 'react'
+import { useAuth } from './auth/useAuth'
+import { AuthControls, UserInfoPanel } from './components/UserInfoPanel'
+import { PhonePreview } from './components/PhonePreview'
+import {
+  directions,
+  directionNames,
+  stickerSize,
+  type Direction,
+  type PhoneDecoration,
+} from './domain/phone'
+import {
+  catalog,
+  createSticker,
+  loadPhone,
+  moveSticker,
+  savePhone,
+} from './services/phoneCustomizeService'
+import './App.css'
+
+type Tool = 'color' | 'sticker' | 'wallpaper'
+function App() {
+  const auth = useAuth()
+  const [loaded] = useState(loadPhone)
+  const [phone, setPhone] = useState(loaded.decoration)
+  const [page, setPage] = useState<'home' | 'customize'>('home')
+  const [direction, setDirection] = useState<Direction>('front')
+  const [tool, setTool] = useState<Tool>('color')
+  const [zoom, setZoom] = useState(90)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [savedAt, setSavedAt] = useState(loaded.savedAt)
+  const [dirty, setDirty] = useState(false)
+  const [notice, setNotice] = useState(loaded.notice)
+  const editing = page === 'customize'
+  const selected = phone.stickers.find((sticker) => sticker.id === selectedId)
+  const design = catalog.designs.find((item) => item.id === phone.designId)!
+  function updatePhone(
+    next: PhoneDecoration | ((previous: PhoneDecoration) => PhoneDecoration),
+  ) {
+    setPhone(next)
+    setDirty(true)
+    setNotice('편집 중입니다. 임시 저장을 눌러 변경 내용을 보관하세요.')
+  }
+  function removeSticker(id: string) {
+    updatePhone((previous) => ({
+      ...previous,
+      stickers: previous.stickers.filter((sticker) => sticker.id !== id),
+    }))
+    setSelectedId(null)
+  }
+  function navigate(next: 'home' | 'customize') {
+    setPage(next)
+    setSelectedId(null)
+    if (next === 'home') setDirection('front')
+  }
+  function beforeLogin() {
+    if (!dirty) return true
+    try {
+      setSavedAt(savePhone(phone))
+      setDirty(false)
+      return true
+    } catch {
+      setNotice(
+        '폰 임시 저장에 실패해 로그인 이동을 중단했습니다. 저장 설정을 확인해 주세요.',
+      )
+      return false
+    }
+  }
+  function save() {
+    try {
+      setSavedAt(savePhone(phone))
+      setDirty(false)
+      setNotice('임시 저장했습니다. 이 브라우저에서 다시 열면 복원됩니다.')
+      navigate('home')
+    } catch {
+      setNotice(
+        '임시 저장에 실패했습니다. 편집 내용은 유지됩니다. 브라우저 저장 공간·설정을 확인한 후 다시 시도해 주세요.',
+      )
+    }
+  }
+  return (
+    <div className="site-shell">
+      <header className="site-header">
+        <h1>레트로 폴더폰 꾸미기</h1>
+        <div className="header-account">
+          {editing && auth.user && (
+            <span className="header-user">
+              내 번호 {auth.user.userNumber} · {auth.user.creditBalance}알
+            </span>
+          )}
+          <AuthControls auth={auth} dirty={dirty} beforeLogin={beforeLogin} />
+        </div>
+      </header>
+      <div className="site-layout">
+        <aside className="sidebar">
+          <div className="menu-title">주 메뉴</div>
+          <nav aria-label="주 메뉴">
+            <button
+              className={!editing ? 'active' : ''}
+              aria-current={!editing ? 'page' : undefined}
+              onClick={() => navigate('home')}
+            >
+              <span aria-hidden="true">⌂</span>홈
+            </button>
+            <button disabled>
+              <span aria-hidden="true">✉</span>문자함<small>준비 중</small>
+            </button>
+            <button
+              className={editing ? 'active' : ''}
+              aria-current={editing ? 'page' : undefined}
+              onClick={() => navigate('customize')}
+            >
+              <span aria-hidden="true">▣</span>폰꾸미기
+            </button>
+            <button disabled>
+              <span aria-hidden="true">○</span>알 관리<small>준비 중</small>
+            </button>
+            <button disabled>
+              <span aria-hidden="true">♧</span>미니게임<small>준비 중</small>
+            </button>
+          </nav>
+        </aside>
+        <main aria-label={editing ? '폰꾸미기' : '홈'}>
+          <div className="workspace">
+            <section className="panel preview-panel" aria-label="폰 미리보기">
+              <div className="panel-heading">
+                <h3>폰 미리보기</h3>
+                <span>{design.name}</span>
+              </div>
+              <div className="direction-controls" aria-label="폰 방향">
+                {directions.map((value) => (
+                  <button
+                    key={value}
+                    aria-pressed={direction === value}
+                    onClick={() => {
+                      setDirection(value)
+                      setSelectedId(null)
+                    }}
+                  >
+                    {directionNames[value]}
+                  </button>
+                ))}
+              </div>
+              <PhonePreview
+                phone={phone}
+                direction={direction}
+                zoom={zoom}
+                editable={editing}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                onMove={(id, x, y) =>
+                  updatePhone((previous) => moveSticker(previous, id, x, y))
+                }
+                onDelete={removeSticker}
+              />
+              <div className="preview-bottom">
+                <span>미리보기 크기</span>
+                <div className="zoom-controls">
+                  <button
+                    aria-label="축소"
+                    disabled={zoom <= 60}
+                    onClick={() => setZoom((value) => value - 10)}
+                  >
+                    −
+                  </button>
+                  <output aria-label="확대 비율">{zoom}%</output>
+                  <button
+                    aria-label="확대"
+                    disabled={zoom >= 110}
+                    onClick={() => setZoom((value) => value + 10)}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </section>
+            {editing ? (
+              <section className="panel editor-panel">
+                <div className="panel-heading">
+                  <h3>꾸미기 도구</h3>
+                </div>
+                <div className="editor-content">
+                  <h4>
+                    디자인 선택
+                  </h4>
+                  <div className="design-grid">
+                    {catalog.designs.map((item) => (
+                      <button
+                        key={item.id}
+                        aria-pressed={phone.designId === item.id}
+                        onClick={() =>
+                          updatePhone({ ...phone, designId: item.id })
+                        }
+                      >
+                        <span
+                          className={`mini-phone mini-${item.id}`}
+                          aria-hidden="true"
+                        >
+                          <i />
+                          <i />
+                        </span>
+                        <b>{item.name}</b>
+                        <small>{item.description}</small>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="candidate-note">
+                    다음 디자인 후보 <b>초콜릿폰</b>
+                    <span>준비 중</span>
+                  </p>
+                  <h4>
+                    색상 · 스티커 · 배경화면
+                  </h4>
+                  <div className="tool-tabs" aria-label="꾸미기 도구">
+                    {(
+                      [
+                        ['color', '색상'],
+                        ['sticker', '스티커'],
+                        ['wallpaper', '배경화면'],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        aria-pressed={tool === value}
+                        onClick={() => setTool(value)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="tool-content">
+                    {tool === 'color' && (
+                      <>
+                        <p className="tool-description">
+                          폰의 바디 색상을 선택해 주세요.
+                        </p>
+                        <div className="color-grid">
+                          {catalog.colors.map((item) => (
+                            <button
+                              key={item.id}
+                              aria-label={item.name}
+                              aria-pressed={phone.colorId === item.id}
+                              onClick={() =>
+                                updatePhone({ ...phone, colorId: item.id })
+                              }
+                            >
+                              <span style={{ background: item.value }}>
+                                {phone.colorId === item.id ? '✓' : ''}
+                              </span>
+                              {item.name}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                    {tool === 'wallpaper' && (
+                      <>
+                        <p className="tool-description">
+                          배경화면은 앞면의 화면에 적용됩니다.
+                        </p>
+                        <div className="wallpaper-grid">
+                          {catalog.wallpapers.map((item) => (
+                            <button
+                              key={item.id}
+                              aria-pressed={phone.wallpaperId === item.id}
+                              onClick={() => {
+                                updatePhone({ ...phone, wallpaperId: item.id })
+                                setDirection('front')
+                                setSelectedId(null)
+                              }}
+                            >
+                              <span
+                                className={`wallpaper-sample wallpaper-${item.id}`}
+                              />
+                              {item.name}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                    {tool === 'sticker' && (
+                      <>
+                        <p className="tool-description">
+                          {direction === 'left' || direction === 'right'
+                            ? `${directionNames[direction]} 측면 테두리에 붙습니다.`
+                            : `선택하면 ${directionNames[direction]}에 붙습니다.`}
+                        </p>
+                        <div className="sticker-grid">
+                          {catalog.stickers.map((item) => (
+                            <button
+                              key={item.id}
+                              disabled={phone.stickers.length >= 100}
+                              aria-label={`${item.name} 스티커 추가`}
+                              onClick={() => {
+                                const sticker = createSticker(
+                                  item.id,
+                                  direction,
+                                )
+                                updatePhone((previous) => ({
+                                  ...previous,
+                                  stickers: [...previous.stickers, sticker],
+                                }))
+                                setSelectedId(sticker.id)
+                              }}
+                            >
+                              <span style={{ color: item.color }}>
+                                {item.glyph}
+                              </span>
+                              <small>{item.name}</small>
+                            </button>
+                          ))}
+                        </div>
+                        <p className="fine-print">
+                          전체 {phone.stickers.length}/100개
+                        </p>
+                      </>
+                    )}
+                  </div>
+                  <div className="placement-tools">
+                    <h4>
+                      스티커 배치
+                    </h4>
+                    {selected ? (
+                      <>
+                        <div className="selected-row">
+                          <b>
+                            {
+                              catalog.stickers.find(
+                                (item) => item.id === selected.catalogId,
+                              )!.name
+                            }{' '}
+                            선택됨
+                          </b>
+                          <button
+                            className="delete-button"
+                            onClick={() => removeSticker(selected.id)}
+                          >
+                            선택 삭제
+                          </button>
+                        </div>
+                        <label className="rotation-label">
+                          회전{' '}
+                          <input
+                            type="range"
+                            min="-180"
+                            max="180"
+                            step="15"
+                            value={selected.rotation}
+                            onChange={(event) =>
+                              updatePhone({
+                                ...phone,
+                                stickers: phone.stickers.map((item) =>
+                                  item.id === selected.id
+                                    ? {
+                                        ...item,
+                                        rotation: Number(event.target.value),
+                                      }
+                                    : item,
+                                ),
+                              })
+                            }
+                          />
+                          <output>{selected.rotation}°</output>
+                        </label>
+                        <label className="rotation-label">
+                          크기
+                          <input
+                            type="range"
+                            min={stickerSize.min}
+                            max={stickerSize.max}
+                            step="5"
+                            value={selected.size ?? stickerSize.default}
+                            onChange={(event) => {
+                              const size = Number(event.currentTarget.value)
+                              updatePhone((previous) => ({
+                                ...previous,
+                                stickers: previous.stickers.map((item) =>
+                                  item.id === selected.id ? { ...item, size } : item,
+                                ),
+                              }))
+                            }}
+                          />
+                          <output>{selected.size ?? stickerSize.default}%</output>
+                        </label>
+                      </>
+                    ) : (
+                      <p className="tool-description">
+                        미리보기의 스티커를 선택하면 수정할 수 있어요.
+                      </p>
+                    )}
+                    <p className="fine-print">
+                      스티커에 초점을 두고 방향키로 이동 · Delete로 삭제
+                    </p>
+                  </div>
+                </div>
+                <div className="editor-actions">
+                  <button onClick={() => navigate('home')}>메인으로</button>
+                  <button className="primary" onClick={save}>
+                    임시 저장하기
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <div className="home-panels">
+                <UserInfoPanel user={auth.user} />
+                <section className="panel">
+                  <div className="panel-heading">
+                    <h3>내 폰 꾸미기</h3>
+                    <span>브라우저 보관</span>
+                  </div>
+                  <div className="home-decoration">
+                    <span
+                      className={`mini-phone mini-${phone.designId}`}
+                      aria-hidden="true"
+                    >
+                      <i />
+                      <i />
+                    </span>
+                    <div>
+                      <h4>{design.name}</h4>
+                      <p>
+                        {
+                          catalog.colors.find(
+                            (item) => item.id === phone.colorId,
+                          )!.name
+                        }{' '}
+                        ·{' '}
+                        {
+                          catalog.wallpapers.find(
+                            (item) => item.id === phone.wallpaperId,
+                          )!.name
+                        }
+                      </p>
+                      <p>스티커 {phone.stickers.length}개</p>
+                    </div>
+                  </div>
+                  <div className="save-info">
+                    <span>
+                      {dirty
+                        ? '저장하지 않은 변경 사항이 있습니다.'
+                        : savedAt
+                          ? '임시 저장한 폰을 보고 있습니다.'
+                          : '아직 임시 저장한 폰이 없습니다.'}
+                    </span>
+                    {savedAt && (
+                      <time dateTime={savedAt}>
+                        최근 저장 {new Date(savedAt).toLocaleString('ko-KR')}
+                      </time>
+                    )}
+                  </div>
+                  <div className="home-actions">
+                    <button
+                      className="primary"
+                      onClick={() => navigate('customize')}
+                    >
+                      폰꾸미기 시작
+                    </button>
+                  </div>
+                </section>
+              </div>
+            )}
+          </div>
+          <div className="status-line" role="status">
+            <span aria-hidden="true">ⓘ</span>
+            {notice}
+          </div>
+        </main>
+      </div>
+    </div>
+  )
+}
+
+export default App

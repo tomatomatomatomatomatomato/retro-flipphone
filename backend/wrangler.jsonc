@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "retro-flipphone-api-dev",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-19",
+  "workers_dev": true,
+  "vars": {
+    "SUPABASE_URL": "https://tnnhufbmamurlureyuuh.supabase.co",
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_2wJpZT3HWZkILfYQlsKs2Q_mtnFoviT",
+    "ALLOWED_ORIGINS": "https://retro-flipphone.pages.dev"
+  },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "retro-flipphone-dev",
+    // Local-only placeholder. Replace ONLY after approval and remote DB creation.
+    "database_id": "e2643204-cf87-4aff-a28d-0a8518125b4c",
+    "migrations_dir": "migrations"
+  }]
+}
