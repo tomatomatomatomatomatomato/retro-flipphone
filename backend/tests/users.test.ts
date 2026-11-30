@@ -11,6 +11,7 @@ import { bootstrapUser, generateUserNumber } from '../src/services/userService'
 
 const alice = '11111111-1111-4111-8111-111111111111'
 const bob = '22222222-2222-4222-8222-222222222222'
+const charlie = '33333333-3333-4333-8333-333333333333'
 let mf: Miniflare
 let db: D1Database
 let env: Env
@@ -22,9 +23,14 @@ const authFetch: AuthFetch = async (url, options) => {
     'sb_publishable_test',
   )
   const token = new Headers(options?.headers).get('Authorization')
-  if (token === 'Bearer alice' || token === 'Bearer bob')
+  const id = new Map([
+    ['Bearer alice', alice],
+    ['Bearer bob', bob],
+    ['Bearer charlie', charlie],
+  ]).get(token ?? '')
+  if (id)
     return Response.json({
-      id: token.endsWith('alice') ? alice : bob,
+      id,
       identities: [{ provider: 'google' }],
     })
   return Response.json({ message: 'invalid token' }, { status: 401 })
@@ -44,6 +50,23 @@ const request = (
   })
 const call = (path: string, token?: string, method = 'GET') =>
   handleRequest(request(path, token, method), env, authFetch)
+const send = (token: string | undefined, data: object) =>
+  handleRequest(new Request('http://localhost/api/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(data),
+  }), env, authFetch)
+
+async function registerMessageUsers() {
+  await db.batch([
+    db.prepare('INSERT INTO users (auth_user_id, user_number) VALUES (?1, ?2)').bind(alice, '12345678'),
+    db.prepare('INSERT INTO users (auth_user_id, user_number) VALUES (?1, ?2)').bind(bob, '23456789'),
+    db.prepare('INSERT INTO users (auth_user_id, user_number) VALUES (?1, ?2)').bind(charlie, '34567890'),
+  ])
+}
 
 before(async () => {
   mf = new Miniflare(
@@ -60,6 +83,12 @@ before(async () => {
     'utf8',
   )
   await db.prepare(schema).run()
+  const messagesSchema = await readFile(
+    new NodeURL('../migrations/0002_create_messages.sql', import.meta.url),
+    'utf8',
+  )
+  await db.batch(messagesSchema.split(';').map((sql) => sql.trim()).filter(Boolean)
+    .map((sql) => db.prepare(sql)))
   env = {
     DB: db,
     SUPABASE_URL: 'https://test.supabase.co',
@@ -68,10 +97,72 @@ before(async () => {
   }
 })
 beforeEach(async () => {
+  await db.prepare('DELETE FROM messages').run()
   await db.prepare('DELETE FROM users').run()
 })
 after(async () => {
   await mf?.dispose()
+})
+
+test('Google account A sends to B, with both mailboxes scoped to the verified account', async () => {
+  await registerMessageUsers()
+  const draft = { recipientNumber: '23456789', content: '안녕! 📱' }
+  assert.equal((await send(undefined, draft)).status, 401)
+  assert.equal((await call('/api/messages/inbox')).status, 401)
+  assert.equal((await call('/api/messages/outbox', 'expired')).status, 401)
+
+  const response = await send('alice', { ...draft, senderNumber: '34567890', senderId: charlie })
+  assert.equal(response.status, 201)
+  assert.deepEqual(await response.json(), { sent: true })
+  const inbox = await call('/api/messages/inbox', 'bob')
+  assert.equal(inbox.headers.get('Cache-Control'), 'no-store')
+  const { messages } = await inbox.json() as { messages: {
+    id: number; senderNumber: string; recipientNumber: string; content: string; sentAt: string
+  }[] }
+  assert.equal(messages.length, 1)
+  assert.deepEqual(Object.keys(messages[0]).sort(), ['content', 'id', 'recipientNumber', 'senderNumber', 'sentAt'])
+  assert.equal(messages[0].senderNumber, '12345678')
+  assert.equal(messages[0].recipientNumber, draft.recipientNumber)
+  assert.equal(messages[0].content, draft.content)
+  assert.equal(new Date(messages[0].sentAt).toISOString(), messages[0].sentAt)
+  assert.deepEqual(await (await call('/api/messages/outbox', 'alice')).json(), { messages })
+  for (const path of ['/api/messages/inbox', '/api/messages/outbox']) {
+    assert.deepEqual(await (await call(`${path}?userNumber=23456789`, 'charlie')).json(), { messages: [] })
+  }
+  assert.deepEqual(await (await call('/api/messages/inbox', 'alice')).json(), { messages: [] })
+  assert.deepEqual(await (await call('/api/messages/outbox', 'bob')).json(), { messages: [] })
+  assert.equal((await call(`/api/messages/${messages[0].id}`, 'charlie')).status, 404)
+  assert.deepEqual(
+    (await db.prepare('SELECT credit_balance FROM users').all()).results,
+    Array.from({ length: 3 }, () => ({ credit_balance: 0 })),
+  )
+})
+
+test('message validation and latest 10 messages per mailbox, including timestamp ties', async () => {
+  assert.equal((await send('alice', { recipientNumber: '23456789', content: '안녕' })).status, 404)
+  await registerMessageUsers()
+  assert.equal((await send('alice', { recipientNumber: '99999999', content: '안녕' })).status, 404)
+  for (const [recipientNumber, content] of [
+    ['2345678', '안녕'],
+    ['02345678', '안녕'],
+    ['23456789', '   '],
+    ['23456789', '📱'.repeat(101)],
+    ['23456789', '안녕\0'],
+  ]) {
+    assert.equal((await send('alice', { recipientNumber, content })).status, 400)
+  }
+  const contents = ['📱'.repeat(100), ...Array.from({ length: 11 }, (_, index) => `문자 ${index}`)]
+  for (const content of contents) {
+    assert.equal((await send('alice', { recipientNumber: '23456789', content })).status, 201)
+  }
+  await db.prepare("UPDATE messages SET sent_at = '2026-12-01T00:00:00.000Z'").run()
+  for (const [box, token] of [['inbox', 'bob'], ['outbox', 'alice']]) {
+    const { messages } = await (await call(`/api/messages/${box}`, token)).json() as {
+      messages: { content: string }[]
+    }
+    assert.deepEqual(messages.map(({ content }) => content), contents.slice(-10).reverse())
+  }
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM messages').first<{ n: number }>())?.n, 12)
 })
 
 test('unauthenticated, expired, modified and foreign tokens cannot read or create users', async () => {

@@ -2,6 +2,7 @@
 import { useAuth } from './auth/useAuth'
 import { AuthControls, UserInfoPanel } from './components/UserInfoPanel'
 import { PhonePreview } from './components/PhonePreview'
+import { MessageCenter } from './components/MessageCenter'
 import {
   directions,
   directionNames,
@@ -19,11 +20,12 @@ import {
 import './App.css'
 
 type Tool = 'color' | 'sticker' | 'wallpaper'
+type Page = 'home' | 'customize' | 'messages'
 function App() {
   const auth = useAuth()
   const [loaded] = useState(loadPhone)
   const [phone, setPhone] = useState(loaded.decoration)
-  const [page, setPage] = useState<'home' | 'customize'>('home')
+  const [page, setPage] = useState<Page>('home')
   const [direction, setDirection] = useState<Direction>('front')
   const [tool, setTool] = useState<Tool>('color')
   const [zoom, setZoom] = useState(90)
@@ -48,7 +50,7 @@ function App() {
     }))
     setSelectedId(null)
   }
-  function navigate(next: 'home' | 'customize') {
+  function navigate(next: Page) {
     setPage(next)
     setSelectedId(null)
     if (next === 'home') setDirection('front')
@@ -96,14 +98,18 @@ function App() {
           <div className="menu-title">주 메뉴</div>
           <nav aria-label="주 메뉴">
             <button
-              className={!editing ? 'active' : ''}
-              aria-current={!editing ? 'page' : undefined}
+              className={page === 'home' ? 'active' : ''}
+              aria-current={page === 'home' ? 'page' : undefined}
               onClick={() => navigate('home')}
             >
               <span aria-hidden="true">⌂</span>홈
             </button>
-            <button disabled>
-              <span aria-hidden="true">✉</span>문자함<small>준비 중</small>
+            <button
+              className={page === 'messages' ? 'active' : ''}
+              aria-current={page === 'messages' ? 'page' : undefined}
+              onClick={() => navigate('messages')}
+            >
+              <span aria-hidden="true">✉</span>문자함
             </button>
             <button
               className={editing ? 'active' : ''}
@@ -120,7 +126,18 @@ function App() {
             </button>
           </nav>
         </aside>
-        <main aria-label={editing ? '폰꾸미기' : '홈'}>
+        {page === 'messages' ? (
+          <main aria-label="문자함">
+            {auth.user ? (
+              <MessageCenter key={auth.user.userNumber} userNumber={auth.user.userNumber} />
+            ) : (
+              <section className="panel message-center">
+                <div className="panel-heading"><h3>문자함</h3></div>
+                <p className="message-content" role="status">{auth.message}</p>
+              </section>
+            )}
+          </main>
+        ) : <main aria-label={editing ? '폰꾸미기' : '홈'}>
           <div className="workspace">
             <section className="panel preview-panel" aria-label="폰 미리보기">
               <div className="panel-heading">
@@ -464,7 +481,7 @@ function App() {
             <span aria-hidden="true">ⓘ</span>
             {notice}
           </div>
-        </main>
+        </main>}
       </div>
     </div>
   )

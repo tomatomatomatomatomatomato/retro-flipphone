@@ -136,6 +136,11 @@ export const authService = {
     }
   },
   getSnapshot: () => state,
+  getAccessToken(userNumber: string) {
+    if (state.status !== 'ready' || state.user?.userNumber !== userNumber || !session)
+      throw new Error('문자함을 사용하려면 다시 로그인해 주세요.')
+    return session.access_token
+  },
   initialize() {
     if (initialized || !supabase) return
     initialized = true

@@ -24,7 +24,7 @@ function fixtureSession(id = userId) {
     },
   }
 }
-async function seed(page: Page) {
+async function seed(page: Page, id = userId) {
   await page.addInitScript(
     ({ key, value }) => {
       if (!sessionStorage.getItem('seeded')) {
@@ -32,7 +32,7 @@ async function seed(page: Page) {
         sessionStorage.setItem('seeded', '1')
       }
     },
-    { key: storageKey, value: fixtureSession() },
+    { key: storageKey, value: fixtureSession(id) },
   )
 }
 async function authRoutes(page: Page) {
@@ -61,6 +61,66 @@ async function goodApi(page: Page) {
     }),
   )
 }
+
+test('messages from account A appear in A’s outbox and B’s inbox after reload', async ({ page, browser, baseURL }) => {
+  const bob = await browser.newPage({ baseURL })
+  const bobId = '22222222-2222-4222-8222-222222222222'
+  const senderNumber = '12345678'
+  const recipientNumber = '23456789'
+  const content = '안녕, 문자 테스트 📱'
+  const stored: { id: number; senderNumber: string; recipientNumber: string; content: string; sentAt: string }[] = []
+  try {
+    for (const [account, id, number] of [[page, userId, senderNumber], [bob, bobId, recipientNumber]] as const) {
+      await seed(account, id)
+      await authRoutes(account)
+      await account.route('http://localhost:8788/api/**', async (route) => {
+        const request = route.request()
+        expect(request.headers().authorization).toMatch(/^Bearer \S+$/)
+        const jwt = request.headers().authorization?.split('.')[1] ?? ''
+        expect(JSON.parse(Buffer.from(jwt, 'base64url').toString()).sub).toBe(id)
+        const path = new URL(request.url()).pathname
+        if (path === '/api/users/me')
+          return route.fulfill({ json: { user: { userNumber: number, creditBalance: 0 } } })
+        if (request.method() === 'POST') {
+          expect(number).toBe(senderNumber)
+          expect(path).toBe('/api/messages')
+          expect(request.postDataJSON()).toEqual({ recipientNumber, content })
+          stored.push({ id: 1, senderNumber, recipientNumber, content, sentAt: '2026-12-01T00:00:00.000Z' })
+          return route.fulfill({ status: 201, json: { sent: true } })
+        }
+        const messages = stored.filter((message) => path.endsWith('/inbox')
+          ? message.recipientNumber === number
+          : message.senderNumber === number)
+        return route.fulfill({ json: { messages } })
+      })
+    }
+
+    await page.goto('/')
+    await page.getByRole('button', { name: '문자함' }).click()
+    await page.getByRole('button', { name: '문자 작성' }).click()
+    await page.getByLabel('받는 번호').fill(recipientNumber)
+    await page.getByLabel('문자 내용').fill('📱'.repeat(101))
+    await expect(page.getByLabel('문자 글자 수')).toHaveText('100 / 100자')
+    await page.getByLabel('문자 내용').fill(content)
+    await page.getByRole('button', { name: '문자 보내기' }).click()
+    await expect(page.getByText('문자를 보냈습니다.')).toBeVisible()
+    await expect(page.getByText(content)).toBeVisible()
+
+    await bob.goto('/')
+    await bob.getByRole('button', { name: '문자함' }).click()
+    await expect(bob.getByText(content)).toBeVisible()
+    await expect(bob.getByText(`보낸 번호 ${senderNumber}`)).toBeVisible()
+    await expect(bob.getByText(`받는 번호 ${recipientNumber}`)).toBeVisible()
+    await expect(bob.locator('time')).toHaveAttribute('datetime', stored[0].sentAt)
+    await bob.reload()
+    await bob.getByRole('button', { name: '문자함' }).click()
+    await expect(bob.getByText(content)).toBeVisible()
+    await bob.getByRole('button', { name: '보낸 문자', exact: true }).click()
+    await expect(bob.getByText('아직 보낸 문자가 없습니다.')).toBeVisible()
+  } finally {
+    await bob.close()
+  }
+})
 
 test('guest can decorate; Google login uses PKCE and saves the dirty phone first', async ({
   page,

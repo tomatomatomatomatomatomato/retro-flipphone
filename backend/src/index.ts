@@ -1,7 +1,15 @@
 import { ApiError, type Env } from './domain/user'
 import { authenticate, type AuthFetch } from './middleware/auth'
+import { MessageRepository } from './repositories/messageRepository'
 import { UserRepository } from './repositories/userRepository'
+import { sendMessage } from './services/messageService'
 import { bootstrapUser } from './services/userService'
+
+const messageRoutes = {
+  '/api/messages': 'POST',
+  '/api/messages/inbox': 'GET',
+  '/api/messages/outbox': 'GET',
+} as const
 
 export async function handleRequest(
   request: Request,
@@ -34,11 +42,14 @@ export async function handleRequest(
   headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
   if (request.method === 'OPTIONS')
     return new Response(null, { status: 204, headers })
+  const path = new URL(request.url).pathname
+  const messageMethod = Object.hasOwn(messageRoutes, path)
+    ? messageRoutes[path as keyof typeof messageRoutes]
+    : undefined
   try {
-    const path = new URL(request.url).pathname
-    if (path !== '/api/users/me' && path !== '/api/users/me/bootstrap')
+    if (!messageMethod && path !== '/api/users/me' && path !== '/api/users/me/bootstrap')
       throw new ApiError(404, 'NOT_FOUND', '요청한 API가 없습니다.')
-    const expected = path.endsWith('/bootstrap') ? 'POST' : 'GET'
+    const expected = messageMethod ?? (path.endsWith('/bootstrap') ? 'POST' : 'GET')
     if (request.method !== expected) {
       headers.set('Allow', `${expected}, OPTIONS`)
       throw new ApiError(
@@ -50,11 +61,20 @@ export async function handleRequest(
     const authId = await authenticate(request, env, authFetch)
     const repository = new UserRepository(env.DB)
     const user =
-      expected === 'POST'
+      path === '/api/users/me/bootstrap'
         ? await bootstrapUser(repository, authId)
         : await repository.findByAuthId(authId)
     if (!user)
       throw new ApiError(404, 'USER_NOT_FOUND', '사용자 등록이 필요합니다.')
+    if (messageMethod) {
+      const messages = new MessageRepository(env.DB)
+      if (messageMethod === 'POST') {
+        await sendMessage(messages, authId, request)
+        return json({ sent: true }, 201)
+      }
+      const mailbox = path === '/api/messages/inbox' ? 'inbox' : 'outbox'
+      return json({ messages: await messages.list(authId, mailbox) })
+    }
     return json({ user })
   } catch (error) {
     const safe =
@@ -63,7 +83,9 @@ export async function handleRequest(
         : new ApiError(
             503,
             'DATA_UNAVAILABLE',
-            '사용자 정보를 처리하지 못했습니다. 다시 시도해 주세요.',
+            messageMethod
+              ? '문자 요청을 처리하지 못했습니다. 다시 시도해 주세요.'
+              : '사용자 정보를 처리하지 못했습니다. 다시 시도해 주세요.',
           )
     return json(
       { error: { code: safe.code, message: safe.message } },

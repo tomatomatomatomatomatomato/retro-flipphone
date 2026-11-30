@@ -1,0 +1,91 @@
+.message-center {
+  max-width: 760px;
+}
+
+.message-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 12px 15px;
+  background: #f5f9fd;
+  border-bottom: 1px solid #d6e3ec;
+}
+
+.message-tabs button,
+.message-list-heading button {
+  padding: 5px 10px;
+}
+
+.message-content {
+  padding: 15px;
+}
+
+.message-status {
+  margin: 15px 15px 0;
+  color: #2c638a;
+}
+
+.message-list-heading,
+.message-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.message-list {
+  list-style: none;
+  padding: 0;
+}
+
+.message-list li {
+  padding: 10px;
+  border: 1px solid #cddce7;
+  margin-top: 6px;
+}
+
+.message-meta {
+  color: #486781;
+  font-size: 12px;
+}
+
+.message-list p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message-form,
+.message-form label {
+  display: grid;
+  gap: 8px;
+}
+
+.message-form {
+  gap: 12px;
+}
+
+.message-form input,
+.message-form textarea {
+  font: inherit;
+  color: inherit;
+  padding: 7px;
+  border: 1px solid #a9c2d4;
+}
+
+.message-form input {
+  width: min(100%, 240px);
+}
+
+.message-form textarea {
+  resize: vertical;
+}
+
+.message-form output {
+  justify-self: end;
+}
+
+.message-form button {
+  justify-self: start;
+}
