@@ -2,9 +2,12 @@ import { ApiError, type Env } from './domain/user'
 import { authenticate, type AuthFetch } from './middleware/auth'
 import { MessageRepository } from './repositories/messageRepository'
 import { PhoneDecorationRepository } from './repositories/phoneDecorationRepository'
+import { PhoneImageRepository } from './repositories/phoneImageRepository'
+import { isImageId } from '../../frontend/src/domain/phoneImages'
 import { UserRepository } from './repositories/userRepository'
 import { sendMessage } from './services/messageService'
 import { saveDecoration } from './services/phoneDecorationService'
+import { deleteImage, getImage, uploadImage } from './services/phoneImageService'
 import { bootstrapUser } from './services/userService'
 
 const messageRoutes = {
@@ -41,18 +44,22 @@ export async function handleRequest(
     )
   if (origin) headers.set('Access-Control-Allow-Origin', origin)
   headers.set('Access-Control-Allow-Headers', 'Authorization, Content-Type')
-  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS')
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
   if (request.method === 'OPTIONS')
     return new Response(null, { status: 204, headers })
   const path = new URL(request.url).pathname
   const phoneRoute = path === '/api/phone-decoration'
+  const imageCollection = path === '/api/phone-images'
+  const imageId = path.startsWith('/api/phone-images/') ? path.slice('/api/phone-images/'.length) : null
+  const imageRoute = imageCollection || isImageId(imageId)
   const messageMethod = Object.hasOwn(messageRoutes, path)
     ? messageRoutes[path as keyof typeof messageRoutes]
     : undefined
   try {
-    if (!phoneRoute && !messageMethod && path !== '/api/users/me' && path !== '/api/users/me/bootstrap')
+    if (!phoneRoute && !imageRoute && !messageMethod && path !== '/api/users/me' && path !== '/api/users/me/bootstrap')
       throw new ApiError(404, 'NOT_FOUND', '요청한 API가 없습니다.')
-    const expected = phoneRoute ? ['GET', 'PUT'] : [messageMethod ?? (path.endsWith('/bootstrap') ? 'POST' : 'GET')]
+    const expected = phoneRoute ? ['GET', 'PUT'] : imageCollection ? ['GET', 'POST']
+      : imageRoute ? ['GET', 'DELETE'] : [messageMethod ?? (path.endsWith('/bootstrap') ? 'POST' : 'GET')]
     if (!expected.includes(request.method)) {
       headers.set('Allow', `${expected.join(', ')}, OPTIONS`)
       throw new ApiError(
@@ -69,6 +76,18 @@ export async function handleRequest(
         : await repository.findByAuthId(authId)
     if (!user)
       throw new ApiError(404, 'USER_NOT_FOUND', '사용자 등록이 필요합니다.')
+    if (imageRoute) {
+      const bucket = env.PHONE_IMAGES
+      if (!bucket) throw new ApiError(503, 'IMAGE_STORAGE_UNAVAILABLE', '이미지 저장소 연결을 확인해 주세요.')
+      const images = new PhoneImageRepository(env.DB)
+      if (imageId && request.method === 'GET') return await getImage(images, bucket, authId, imageId, headers)
+      if (imageId) {
+        await deleteImage(images, bucket, authId, imageId)
+        return new Response(null, { status: 204, headers })
+      }
+      if (request.method === 'POST') return json({ image: await uploadImage(images, bucket, authId, request) }, 201)
+      return json({ images: (await images.list(authId)).results })
+    }
     if (phoneRoute) {
       const phones = new PhoneDecorationRepository(env.DB)
       const phone = request.method === 'PUT'
@@ -93,7 +112,7 @@ export async function handleRequest(
         : new ApiError(
             503,
             'DATA_UNAVAILABLE',
-            phoneRoute
+            imageRoute ? '이미지 요청을 처리하지 못했습니다. 다시 시도해 주세요.' : phoneRoute
               ? '계정 꾸미기를 처리하지 못했습니다. 다시 시도해 주세요.'
               : messageMethod
               ? '문자 요청을 처리하지 못했습니다. 다시 시도해 주세요.'

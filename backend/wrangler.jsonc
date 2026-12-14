@@ -9,6 +9,10 @@
     "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_2wJpZT3HWZkILfYQlsKs2Q_mtnFoviT",
     "ALLOWED_ORIGINS": "https://retro-flipphone.pages.dev"
   },
+  "r2_buckets": [{
+    "binding": "PHONE_IMAGES",
+    "bucket_name": "retro-flipphone-private-images"
+  }],
   "d1_databases": [{
     "binding": "DB",
     "database_name": "retro-flipphone-dev",

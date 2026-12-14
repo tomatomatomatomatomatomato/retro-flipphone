@@ -65,6 +65,7 @@ async function goodApi(page: Page) {
 
 function accountPhoneFixture() {
   const phones = new Map<string, { revision: number; savedAt: string; decoration: PhoneDecoration }>()
+  const files = new Map<string, Map<string, Buffer>>()
   const fixture = {
     phones,
     failNextSave: false,
@@ -76,8 +77,25 @@ function accountPhoneFixture() {
         const token = request.headers().authorization?.split('.')[1] ?? ''
         const { sub } = JSON.parse(Buffer.from(token, 'base64url').toString()) as { sub: string }
         expect(sub).toBe(accountId)
-        if (new URL(request.url()).pathname === '/api/users/me')
+        const path = new URL(request.url()).pathname
+        if (path === '/api/users/me')
           return route.fulfill({ json: { user: { userNumber, creditBalance: 0 } } })
+        if (path === '/api/phone-images' || path.startsWith('/api/phone-images/')) {
+          const library = files.get(sub) ?? new Map<string, Buffer>()
+          if (request.method() === 'POST') {
+            const id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+            const body = request.postDataBuffer()!
+            library.set(id, body)
+            files.set(sub, library)
+            return route.fulfill({ status: 201, json: { image: { id, contentType: 'image/png', byteSize: body.length, state: 'ready' } } })
+          }
+          if (path === '/api/phone-images')
+            return route.fulfill({ json: { images: [...library].map(([id, body]) => ({
+              id, contentType: 'image/png', byteSize: body.length, state: 'ready',
+            })) } })
+          const body = library.get(path.split('/').at(-1)!)
+          return body ? route.fulfill({ body, contentType: 'image/png' }) : route.fulfill({ status: 404 })
+        }
 
         const existing = phones.get(sub)
         if (request.method() === 'GET') return route.fulfill({ json: { phone: existing ?? null } })
@@ -152,6 +170,73 @@ test('account phone survives relogin and isolated browser storage, including a w
   }
 })
 
+test('new models keep their own decorations and private images restore in another browser context', async ({ page, browser, baseURL }) => {
+  const fixture = accountPhoneFixture()
+  const fresh = await browser.newPage({ baseURL })
+  const bob = await browser.newPage({ baseURL })
+  const button = (target: Page, name: string | RegExp) => target.getByRole('button', { name, exact: typeof name === 'string' })
+  try {
+    await fixture.install(page, userId, '12345678')
+    await fixture.install(fresh, userId, '12345678')
+    await fixture.install(bob, '22222222-2222-4222-8222-222222222222', '23456789')
+    await page.goto('/')
+    await button(page, '폰꾸미기').click()
+    for (const [name, model] of [['메탈 폴더', 'metal'], ['초콜릿 폴더', 'gloss'], ['슬라이드폰', 'slider'],
+      ['안테나 폴더', 'antenna']]) {
+      await button(page, new RegExp(name)).click()
+      for (const [label, direction] of [['앞면', 'front'], ['뒷면', 'back'], ['왼쪽', 'left'], ['오른쪽', 'right']]) {
+        await button(page, label).click()
+        await expect(page.locator(`.phone.design-${model}.view-${direction}`)).toBeVisible()
+      }
+    }
+    await button(page, /슬라이드폰/).click()
+    await button(page, '왼쪽').click()
+    await button(page, '스티커').click()
+    const input = page.getByLabel('개인 스티커 이미지 선택')
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=', 'base64')
+    await input.setInputFiles({ name: 'transparent.png', mimeType: 'image/png', buffer: png })
+    await expect(page.getByAltText('업로드 전 미리보기')).toBeVisible()
+    await expect(page.getByText('transparent.png', { exact: true })).toBeVisible()
+    await button(page, '이미지 업로드').click()
+    await expect(page.getByRole('status').filter({ hasText: '업로드를 완료했습니다.' })).toBeVisible()
+    await button(page, '개인 스티커 1 적용').click()
+    const fragments = page.locator('.sticker-fragment:has(img.sticker-image)')
+    await expect(fragments).toHaveCount(2)
+    const stickerId = await fragments.first().getAttribute('data-sticker-id')
+    await expect(page.locator(`.sticker-fragment[data-sticker-id="${stickerId}"]`)).toHaveCount(2)
+    for (const surface of ['left-side', 'front']) {
+      const pieces = page.locator(`[data-sticker-surface="${surface}"] .sticker-strip`)
+      expect(await pieces.count()).toBeGreaterThan(1)
+      await expect(pieces.first().locator('img.sticker-image')).toBeVisible()
+    }
+    await button(page, '배경화면').click()
+    await button(page, '개인 배경화면 1 적용').click()
+    await page.getByLabel('배경화면 맞춤').selectOption('contain')
+    await expect(page.locator('.screen-wallpaper-image')).toHaveCSS('object-fit', 'contain')
+    await expect(page.locator('.phone-screen')).toHaveCSS('overflow', 'hidden')
+    await expect(page.locator('.screen-clock')).toBeVisible()
+
+    await button(page, /초콜릿 폴더/).click()
+    await expect(page.locator('.screen-wallpaper-image')).toHaveCount(0)
+    await button(page, /슬라이드폰/).click()
+    await expect(page.locator('.screen-wallpaper-image')).toBeVisible()
+    await button(page, '계정에 저장').click()
+    await expect(page.getByText('계정에 저장했습니다.')).toBeVisible()
+
+    await page.reload()
+    await expect(page.locator('.phone.design-slider .screen-wallpaper-image')).toBeVisible()
+    await fresh.goto('/')
+    await expect(fresh.locator('.phone.design-slider .screen-wallpaper-image')).toBeVisible()
+    await button(fresh, '왼쪽').click()
+    await expect(fresh.locator('.sticker-fragment:has(img.sticker-image)')).toHaveCount(2)
+    await bob.goto('/')
+    await expect(bob.locator('.phone.design-metal')).toBeVisible()
+    await expect(bob.locator('.screen-wallpaper-image')).toHaveCount(0)
+  } finally {
+    await Promise.all([fresh.close(), bob.close()])
+  }
+})
+
 test('browser draft is imported only after confirmation and server storage wins thereafter', async ({ page }) => {
   const fixture = accountPhoneFixture()
   await fixture.install(page, userId, '12345678')
@@ -182,22 +267,30 @@ test('browser draft is imported only after confirmation and server storage wins 
 
   const saved = fixture.phones.get(userId)!
   fixture.phones.set(userId, {
-    ...saved, revision: 2, decoration: { ...saved.decoration, designId: 'square', stickers: [] },
+    ...saved, revision: 2, decoration: { ...saved.decoration, designId: 'square' },
   })
   await page.getByRole('button', { name: '폰꾸미기', exact: true }).click()
-  await page.getByRole('button', { name: /클래식 폴더/ }).click()
+  await expect(page.locator('.design-grid button')).toHaveCount(4)
+  await page.getByRole('button', { name: /메탈 폴더/ }).click()
   await page.getByRole('button', { name: '계정에 저장', exact: true }).click()
   await expect(page.getByText('다른 창에서 먼저 저장했습니다.', { exact: false })).toBeVisible()
   expect(fixture.phones.get(userId)?.decoration.designId).toBe('square')
   page.once('dialog', (dialog) => void dialog.accept())
   await page.getByRole('button', { name: '계정 꾸미기 다시 불러오기' }).click()
   await expect(page.getByText('계정에서 저장한 폰을 불러왔습니다.')).toBeVisible()
-  await expect(page.getByRole('button', { name: /스퀘어 폴더/ })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: /스퀘어 폴더/ })).toHaveCount(0)
+  await expect(page.locator('.phone.design-square [data-sticker-id="old-star"]')).toBeVisible()
   await page.reload()
   await expect(page.getByText('계정에서 저장한 폰을 불러왔습니다.')).toBeVisible()
   await expect(page.locator('.home-decoration h4')).toHaveText('스퀘어 폴더')
   await expect(importButton).toHaveCount(0)
   expect(await page.evaluate((key) => localStorage.getItem(key), draftKey)).toBe(JSON.stringify(guest))
+  await page.getByRole('button', { name: '폰꾸미기', exact: true }).click()
+  await page.getByRole('button', { name: /메탈 폴더/ }).click()
+  expect(fixture.phones.get(userId)?.decoration.designId).toBe('square')
+  await page.getByRole('button', { name: '계정에 저장', exact: true }).click()
+  await expect(page.getByText('계정에 저장했습니다.')).toBeVisible()
+  expect(fixture.phones.get(userId)?.decoration.otherModels?.square.stickers[0].id).toBe('old-star')
 })
 
 test('messages from account A appear in A’s outbox and B’s inbox after reload', async ({ page, browser, baseURL }) => {
@@ -425,7 +518,7 @@ test('phone editing, four directions and local draft remain available', async ({
   await page.getByRole('button', { name: '폰꾸미기', exact: true }).click()
   await page
     .locator('.design-grid button')
-    .filter({ hasText: '슬림 폴더' })
+    .filter({ hasText: '안테나 폴더' })
     .click()
   await page.getByRole('button', { name: '스티커', exact: true }).click()
   for (const side of ['앞면', '뒷면', '왼쪽', '오른쪽']) {
@@ -437,7 +530,7 @@ test('phone editing, four directions and local draft remain available', async ({
   }
   await page.getByRole('button', { name: '임시 저장하기', exact: true }).click()
   await page.reload()
-  await expect(page.locator('.phone.design-slim')).toBeVisible()
+  await expect(page.locator('.phone.design-antenna')).toBeVisible()
   expect(
     await page.evaluate(
       () =>
@@ -616,6 +709,7 @@ test('a single sticker wraps in both directions and restores its clipped surface
   const fragments = (id: string) => page.locator(`[data-sticker-id="${id}"]`)
   await page.goto('/')
   await button('폰꾸미기').click()
+  await page.getByRole('button', { name: /초콜릿 폴더/ }).click()
   await button('왼쪽').click()
   await button('스티커').click()
   await button('리본 스티커 추가').click()
@@ -648,6 +742,107 @@ test('a single sticker wraps in both directions and restores its clipped surface
   )
   expect(savedIds).toHaveLength(2)
   expect(new Set(savedIds).size).toBe(2)
+})
+
+test('new body types preserve separate sticker edits and projected drag handles', async ({ page }) => {
+  const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' })
+  await page.goto('/')
+  await button('폰꾸미기').click()
+  await button(/슬라이드폰/).click()
+  await expect(page.locator('.render-housing')).toHaveAttribute('src', /slider\/front-/)
+  await button('왼쪽').click()
+  await button('스티커').click()
+  await button('별 스티커 추가').click()
+  const star = button('별 스티커')
+  const frame = page.locator('.sticker-handles')
+  const resize = button('스티커 크기 조절 핸들 4')
+  const before = (await frame.boundingBox())!
+  const corner = (await resize.boundingBox())!
+  await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(corner.x + 18, corner.y + 18, { steps: 4 })
+  await page.mouse.up()
+  const after = (await frame.boundingBox())!
+  expect(after.width).toBeGreaterThan(before.width)
+  expect(Math.abs(after.x + after.width / 2 - (before.x + before.width / 2))).toBeLessThan(1)
+  expect(Math.abs(after.y + after.height / 2 - (before.y + before.height / 2))).toBeLessThan(1)
+  await expect(page.locator('.sticker-fragment')).toHaveCount(2)
+  const turn = (await button('스티커 회전 핸들').boundingBox())!
+  await page.mouse.move(turn.x + turn.width / 2, turn.y + turn.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(after.x + after.width + 18, after.y + after.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await expect(page.getByRole('slider', { name: '회전' })).toHaveValue('90')
+  await expect(page.locator('.sticker-fragment')).toHaveCount(2)
+  const position = await star.getAttribute('style')
+  await button(/안테나 폴더/).click()
+  await expect(page.locator('.render-housing')).toHaveAttribute('src', /antenna\/left-/)
+  await expect(star).toHaveCount(0)
+  await button(/슬라이드폰/).click()
+  await expect(star).toHaveAttribute('style', position!)
+  await button('앞면').click()
+  await button('별 연결 스티커').click()
+  await expect(frame).toBeVisible()
+  await button('임시 저장하기').click()
+  await expect(frame).toHaveCount(0)
+  await page.reload()
+  await expect(page.locator('.phone.design-slider')).toBeVisible()
+  await button('왼쪽').click()
+  await expect(star).toHaveAttribute('style', position!)
+})
+
+test('rendered colors and panel masks decode in all four views', async ({ page }) => {
+  await page.goto('/')
+  const samples = await page.evaluate(`(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 440
+    canvas.height = 1060
+    const ctx = canvas.getContext('2d', {willReadFrequently:true})
+    const samples = []
+    for (const model of ['slider', 'antenna']) {
+      for (const view of ['front', 'back', 'left', 'right']) {
+        for (const finish of ['0','1','silver','blue','pink','cream','mint','purple']) {
+          const img = new Image()
+          img.src = '/phones/'+model+'/'+view+'-'+finish+'.webp'
+          await img.decode()
+          if (img.width !== 440 || img.height !== 1060) throw Error(img.src)
+          ctx.clearRect(0,0,440,1060)
+          ctx.drawImage(img,0,0)
+          if (view === 'front' && model === 'slider') {
+            samples.push([...ctx.getImageData(120,106,1,1).data])
+          }
+        }
+      }
+    }
+    return samples
+  })()`) as number[][]
+  expect(samples[0][3]).toBe(255)
+  expect(samples[1][3]).toBe(0)
+  const chips = ['d9e2eb','a9cfe8','edc2d0','f7ebd3','b8d8cb','c9c0df']
+  chips.forEach((hex,i) => {
+    Buffer.from(hex, 'hex').forEach((channel,j) => {
+      expect(Math.abs(samples[i+2][j]-channel)).toBeLessThan(20)
+    })
+  })
+})
+
+test('slider finish matches its chip and the screen slope mirrors across both side views', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '폰꾸미기', exact: true }).click()
+  await page.getByRole('button', { name: /슬라이드폰/ }).click()
+  const cream = page.getByRole('button', { name: '크림', exact: true })
+  await cream.click()
+  await expect(cream.locator('span')).toHaveCSS('background-color', 'rgb(247, 235, 211)')
+  const housing = page.locator('.render-housing')
+  await expect(housing).toHaveAttribute('src', '/phones/slider/front-cream.webp')
+  await page.getByRole('button', { name: '왼쪽', exact: true }).click()
+  await expect(housing).toHaveAttribute('src', '/phones/slider/left-cream.webp')
+  const screen = page.locator('.render-screen')
+  const slope = async () => Number((await screen.getAttribute('style'))?.split('matrix(')[1].split(',')[1])
+  expect(await slope()).toBeGreaterThan(0)
+  await page.getByRole('button', { name: '오른쪽', exact: true }).click()
+  await expect(housing).toHaveAttribute('src', '/phones/slider/right-cream.webp')
+  expect(await slope()).toBeLessThan(0)
 })
 
 test('clock advances in the device time zone and the phone fits at maximum zoom', async ({ browser }) => {

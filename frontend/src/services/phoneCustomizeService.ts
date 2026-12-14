@@ -10,11 +10,11 @@ import {
 } from '../domain/phone'
 import { catalogRepository } from '../repositories/catalogRepository'
 import { phoneRepository } from '../repositories/phoneRepository'
-import { hasValidPlacements, isRecord } from '../domain/phoneValidation'
+import { hasValidPlacements, isPhoneDecoration, isRecord } from '../domain/phoneValidation'
 
 export const catalog = catalogRepository.getCatalog()
 export const initialDecoration = (): PhoneDecoration => ({
-  designId: 'classic',
+  designId: 'metal',
   colorId: 'silver',
   wallpaperId: 'sky',
   stickers: [],
@@ -34,7 +34,9 @@ function isDraft(value: unknown): value is PhoneDraft | LegacyDraft {
     !Number.isFinite(Date.parse(value.savedAt))
   )
     return false
-  return hasValidPlacements(value.decoration, value.version)
+  return value.version === 2
+    ? isPhoneDecoration(value.decoration)
+    : hasValidPlacements(value.decoration, 1)
 }
 
 export function loadPhone(): {

@@ -1,8 +1,4 @@
-const designs = [
-  { id: 'classic', name: '클래식 폴더', description: '둥근 곡선의 기본 폴더' },
-  { id: 'square', name: '스퀘어 폴더', description: '반듯하고 간결한 폴더' },
-  { id: 'slim', name: '슬림 폴더', description: '가늘고 긴 실루엣' },
-] as const
+import { phoneModels as designs } from '../domain/phoneModels'
 const colors = [
   { id: 'silver', name: '실버', value: '#d9e2eb' },
   { id: 'blue', name: '소다 블루', value: '#a9cfe8' },

@@ -75,6 +75,7 @@ before(async () => {
       script: 'export default { fetch() { return new Response("test") } }',
       compatibilityDate: '2026-11-19',
       d1Databases: ['DB'],
+      r2Buckets: ['PHONE_IMAGES'],
     }),
   )
   db = (await mf.getD1Database('DB')) as unknown as D1Database
@@ -94,8 +95,16 @@ before(async () => {
     'utf8',
   )
   await db.prepare(phoneSchema).run()
+  const imageSchema = await readFile(
+    new NodeURL('../migrations/0004_create_phone_images.sql', import.meta.url),
+    'utf8',
+  )
+  // Prepare complete triggers, whose bodies contain their own semicolons.
+  const imageStatements = imageSchema.match(/CREATE TRIGGER[\s\S]*?\nEND;|CREATE (?:TABLE|INDEX)[\s\S]*?;/g) ?? []
+  await db.batch(imageStatements.map((sql) => db.prepare(sql)))
   env = {
     DB: db,
+    PHONE_IMAGES: (await mf.getR2Bucket('PHONE_IMAGES')) as unknown as R2Bucket,
     SUPABASE_URL: 'https://test.supabase.co',
     SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test',
     ALLOWED_ORIGINS: 'http://localhost:5173',
@@ -103,6 +112,7 @@ before(async () => {
 })
 beforeEach(async () => {
   await db.prepare('DELETE FROM phone_decorations').run()
+  await db.prepare('DELETE FROM phone_images').run()
   await db.prepare('DELETE FROM messages').run()
   await db.prepare('DELETE FROM users').run()
 })
@@ -142,7 +152,7 @@ test('account phones are isolated and revision checks protect both creation and 
   assert.equal((await put('alice', {
     revision: 0, decoration: { ...decoration, stickers: [{ ...decoration.stickers[0], x: -30 }] },
   })).status, 400)
-  assert.equal((await put('alice', { decoration, revision: 0, extra: 'x'.repeat(32768) })).status, 413)
+  assert.equal((await put('alice', { decoration, revision: 0, extra: 'x'.repeat(256 * 1024) })).status, 413)
 
   const save = await put('alice', { decoration, revision: 0, auth_user_id: bob })
   assert.equal(save.status, 200)
@@ -161,6 +171,71 @@ test('account phones are isolated and revision checks protect both creation and 
   assert.deepEqual(await (await call(path, 'alice')).json(), latest)
   assert.equal((await put('bob', { decoration, revision: 0 })).status, 200)
   assert.deepEqual(await (await call(path, 'alice')).json(), latest)
+})
+
+test('private phone images survive rereads, reject invalid input and protect stored references', async () => {
+  await registerMessageUsers()
+  const path = '/api/phone-images'
+  const png = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=', 'base64'))
+  const upload = (token?: string, bytes = png, contentType = 'image/png') => handleRequest(
+    new Request(`http://localhost${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': contentType, ...(token && { Authorization: `Bearer ${token}` }) },
+      body: bytes,
+    }), env, authFetch,
+  )
+  assert.equal((await upload()).status, 401)
+  assert.equal((await upload('alice', png, 'image/svg+xml')).status, 415)
+  assert.equal((await upload('alice', new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'))).status, 400)
+  assert.equal((await upload('alice', new Uint8Array(2 * 1024 * 1024 + 1))).status, 413)
+  const tooWide = png.slice()
+  new DataView(tooWide.buffer).setUint32(16, 2049)
+  assert.equal((await upload('alice', tooWide)).status, 400)
+
+  const posted = await upload('alice')
+  assert.equal(posted.status, 201, await posted.clone().text())
+  const { image } = await posted.json() as { image: { id: string } }
+  const item = `${path}/${image.id}`
+  const download = await call(item, 'alice')
+  assert.equal(download.headers.get('Content-Type'), 'image/png')
+  assert.equal(download.headers.get('Cache-Control'), 'no-store')
+  assert.equal(download.headers.get('X-Content-Type-Options'), 'nosniff')
+  assert.deepEqual(new Uint8Array(await download.arrayBuffer()), png)
+  assert.deepEqual(await (await call(path, 'alice')).json(), { images: [image] })
+  assert.deepEqual(await (await call(path, 'bob')).json(), { images: [] })
+  assert.equal((await call(item)).status, 401)
+  assert.equal((await call(item, 'bob')).status, 404)
+  assert.equal((await call(item, 'bob', 'DELETE')).status, 404)
+
+  const phonePath = '/api/phone-decoration'
+  const classic = { designId: 'classic', colorId: 'silver', wallpaperId: 'sky', stickers: [] }
+  const metal = {
+    ...classic, designId: 'metal',
+    customWallpaper: { assetId: image.id, zoom: 140, x: -20, y: 10, fit: 'contain' },
+    stickers: [{ id: 'wrap', catalogId: `upload:${image.id}`, surface: 'left-side', x: 4, y: 24, size: 120, rotation: 15 }],
+  }
+  const decoration = {
+    ...classic,
+    designId: 'slider',
+    otherModels: { metal, antenna: { ...classic, designId: 'antenna' } },
+  }
+  const save = (token: string, revision: number, value: object) => handleRequest(
+    new Request(`http://localhost${phonePath}`, {
+      method: 'PUT', headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ revision, decoration: value }),
+    }), env, authFetch,
+  )
+  const rejected = await save('bob', 0, decoration)
+  assert.equal(rejected.status, 400, await rejected.clone().text())
+  const saved = await save('alice', 0, decoration)
+  assert.equal(saved.status, 200, await saved.clone().text())
+  assert.deepEqual(await (await call(phonePath, 'alice')).json(), await saved.json())
+  assert.equal((await call(item, 'alice', 'DELETE')).status, 409)
+  assert.equal((await save('alice', 0, classic)).status, 409)
+  assert.equal((await save('alice', 1, classic)).status, 200)
+  assert.equal((await call(item, 'alice', 'DELETE')).status, 204)
+  assert.equal((await call(item, 'alice')).status, 404)
+  assert.equal((await save('alice', 2, decoration)).status, 400)
 })
 
 test('Google account A sends to B, with both mailboxes scoped to the verified account', async () => {

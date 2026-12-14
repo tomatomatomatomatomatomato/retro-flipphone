@@ -1,3 +1,5 @@
+import { phoneModel } from './phoneModels.js'
+
 export const directions = ['front', 'back', 'left', 'right'] as const
 export type Direction = (typeof directions)[number]
 export const directionNames: Record<Direction, string> = {
@@ -9,7 +11,7 @@ export const directionNames: Record<Direction, string> = {
 
 export const stickerSize = { min: 50, max: 150, default: 100 } as const
 export const stickerInset = 16
-export const phoneBodyWidth = (designId: string) => designId === 'slim' ? 172 : 204
+export const phoneBodyWidth = (designId: string) => phoneModel(designId).width
 
 export function frontStickerXRange(designId: string) {
   const margin = 100 * stickerInset / (phoneBodyWidth(designId) - 2 * stickerInset)
@@ -39,11 +41,31 @@ export interface StickerPlacement {
   size?: number
 }
 
-export interface PhoneDecoration {
+export interface ModelDecoration {
   designId: string
   colorId: string
   wallpaperId: string
   stickers: StickerPlacement[]
+  customWallpaper?: {
+    assetId: string
+    fit: 'contain' | 'cover'
+    zoom: number
+    x: number
+    y: number
+  }
+}
+
+export interface PhoneDecoration extends ModelDecoration {
+  otherModels?: Record<string, ModelDecoration>
+}
+
+export function switchPhoneModel(phone: PhoneDecoration, designId: string): PhoneDecoration {
+  if (phone.designId === designId) return phone
+  const { otherModels, ...current } = phone
+  const models = { ...otherModels, [current.designId]: current }
+  const next = models[designId] ?? { designId, colorId: current.colorId, wallpaperId: current.wallpaperId, stickers: [] }
+  delete models[designId]
+  return { ...next, otherModels: models }
 }
 
 export interface PhoneDraft {

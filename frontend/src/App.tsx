@@ -1,15 +1,26 @@
 ﻿import { useState } from 'react'
 import { useAuth } from './auth/useAuth'
+import { usePhoneImages } from './auth/usePhoneImages'
 import { usePhoneStorage } from './auth/usePhoneStorage'
 import { AuthControls, UserInfoPanel } from './components/UserInfoPanel'
 import { PhonePreview } from './components/PhonePreview'
+import { phoneFinish, selectablePhoneModels } from './domain/phoneModels'
+import metalThumbnail from './assets/model-metal.png'
+import glossThumbnail from './assets/model-gloss.png'
+import sliderThumbnail from './assets/model-slider.png'
+import antennaThumbnail from './assets/model-antenna.png'
+import { PhoneImagePicker } from './components/PhoneImagePicker'
+import { WallpaperControls } from './components/WallpaperControls'
+import { customStickerId, stickerImageId } from './domain/phoneImages'
 import { MessageCenter } from './components/MessageCenter'
 import {
   directions,
   directionNames,
   stickerSize,
+  switchPhoneModel,
   type Direction,
   type PhoneDecoration,
+  type StickerPlacement,
 } from './domain/phone'
 import {
   catalog,
@@ -19,6 +30,9 @@ import {
 import './App.css'
 
 type Tool = 'color' | 'sticker' | 'wallpaper'
+const modelThumbnails: Record<string, string> = {
+  metal: metalThumbnail, gloss: glossThumbnail, slider: sliderThumbnail, antenna: antennaThumbnail,
+}
 type Page = 'home' | 'customize' | 'messages'
 function App() {
   const auth = useAuth()
@@ -35,7 +49,18 @@ function Workspace({ auth, accountId, page, setPage }: {
   setPage: (page: Page) => void
 }) {
   const storage = usePhoneStorage(accountId, auth.signedIn)
+  const library = usePhoneImages(accountId)
   const { decoration: phone, savedAt, dirty } = storage
+  const imageUrls = new Map<string, string>()
+  for (const { id, url } of library.images) if (url) imageUrls.set(id, url)
+  const usedImages = new Set<string>()
+  for (const model of [phone, ...Object.values(phone.otherModels ?? {})]) {
+    if (model.customWallpaper) usedImages.add(model.customWallpaper.assetId)
+    for (const sticker of model.stickers) {
+      const id = stickerImageId(sticker.catalogId)
+      if (id) usedImages.add(id)
+    }
+  }
   const notice = auth.signedIn && !accountId ? auth.message : storage.notice
   const [direction, setDirection] = useState<Direction>('front')
   const [tool, setTool] = useState<Tool>('color')
@@ -56,6 +81,26 @@ function Workspace({ auth, accountId, page, setPage }: {
       stickers: previous.stickers.filter((sticker) => sticker.id !== id),
     }))
     setSelectedId(null)
+  }
+  function adjustSticker(id: string, value: Partial<Pick<StickerPlacement, 'rotation' | 'size'>>) {
+    updatePhone((previous) => ({
+      ...previous,
+      stickers: previous.stickers.map((sticker) => sticker.id === id ? { ...sticker, ...value } : sticker),
+    }))
+  }
+  function addSticker(catalogId: string) {
+    if (phone.stickers.length >= 100) return
+    const sticker = createSticker(catalogId, direction)
+    // Start on visible enamel, clear of the display and rear camera.
+    if (phone.designId === 'slider' || phone.designId === 'antenna') {
+      if (direction === 'front') Object.assign(sticker, { x: 19, y: 0 })
+      if (direction === 'back') sticker.y = 68
+    }
+    updatePhone((previous) => ({ ...previous, stickers: [...previous.stickers, sticker] }))
+    setSelectedId(sticker.id)
+  }
+  function setWallpaper(customWallpaper: PhoneDecoration['customWallpaper']) {
+    updatePhone((previous) => ({ ...previous, customWallpaper }))
   }
   function navigate(next: Page) {
     setPage(next)
@@ -150,6 +195,7 @@ function Workspace({ auth, accountId, page, setPage }: {
               </div>
               <PhonePreview
                 phone={phone}
+                imageUrls={imageUrls}
                 direction={direction}
                 zoom={zoom}
                 editable={editing && canEdit}
@@ -159,7 +205,11 @@ function Workspace({ auth, accountId, page, setPage }: {
                   updatePhone((previous) => moveSticker(previous, id, x, y))
                 }
                 onDelete={removeSticker}
+                onAdjust={adjustSticker}
               />
+              {!editing && library.error && usedImages.size > 0 && (
+                <p role="alert">{library.error} <button type="button" disabled={library.loading} onClick={library.retry}>다시 불러오기</button></p>
+              )}
               <div className="preview-bottom">
                 <span>미리보기 크기</span>
                 <div className="zoom-controls">
@@ -192,30 +242,25 @@ function Workspace({ auth, accountId, page, setPage }: {
                     디자인 선택
                   </h4>
                   <div className="design-grid">
-                    {catalog.designs.map((item) => (
+                    {selectablePhoneModels.map((item) => (
                       <button
                         key={item.id}
                         aria-pressed={phone.designId === item.id}
-                        onClick={() =>
-                          updatePhone({ ...phone, designId: item.id })
-                        }
+                        onClick={() => {
+                          if (phone.designId === item.id) return
+                          setSelectedId(null)
+                          updatePhone((current) => switchPhoneModel(current, item.id))
+                        }}
                       >
-                        <span
-                          className={`mini-phone mini-${item.id}`}
-                          aria-hidden="true"
-                        >
-                          <i />
-                          <i />
-                        </span>
+                        <img className="model-thumbnail" src={modelThumbnails[item.id]} alt="" />
                         <b>{item.name}</b>
                         <small>{item.description}</small>
                       </button>
                     ))}
                   </div>
-                  <p className="candidate-note">
-                    다음 디자인 후보 <b>초콜릿폰</b>
-                    <span>준비 중</span>
-                  </p>
+                  {!selectablePhoneModels.some(({ id }) => id === phone.designId) && (
+                    <p className="fine-print">저장된 {design.name}을 보고 있습니다. 모델을 바꾼 뒤 저장해도 기존 꾸미기는 보존됩니다.</p>
+                  )}
                   <h4>
                     색상 · 스티커 · 배경화면
                   </h4>
@@ -252,7 +297,7 @@ function Workspace({ auth, accountId, page, setPage }: {
                                 updatePhone({ ...phone, colorId: item.id })
                               }
                             >
-                              <span style={{ background: item.value }}>
+                              <span style={{ background: phoneFinish(phone.designId, item) }}>
                                 {phone.colorId === item.id ? '✓' : ''}
                               </span>
                               {item.name}
@@ -270,9 +315,9 @@ function Workspace({ auth, accountId, page, setPage }: {
                           {catalog.wallpapers.map((item) => (
                             <button
                               key={item.id}
-                              aria-pressed={phone.wallpaperId === item.id}
+                              aria-pressed={!phone.customWallpaper && phone.wallpaperId === item.id}
                               onClick={() => {
-                                updatePhone({ ...phone, wallpaperId: item.id })
+                                updatePhone({ ...phone, wallpaperId: item.id, customWallpaper: undefined })
                                 setDirection('front')
                                 setSelectedId(null)
                               }}
@@ -284,6 +329,13 @@ function Workspace({ auth, accountId, page, setPage }: {
                             </button>
                           ))}
                         </div>
+                        <PhoneImagePicker key="wallpaper" kind="wallpaper" signedIn={!!accountId} library={library}
+                          usedImages={usedImages} selected={phone.customWallpaper?.assetId} onChoose={(assetId) => {
+                            setWallpaper({ assetId, fit: 'cover', zoom: 100, x: 0, y: 0 })
+                            setDirection('front')
+                            setSelectedId(null)
+                          }} />
+                        {phone.customWallpaper && <WallpaperControls wallpaper={phone.customWallpaper} onChange={setWallpaper} />}
                       </>
                     )}
                     {tool === 'sticker' && (
@@ -299,17 +351,7 @@ function Workspace({ auth, accountId, page, setPage }: {
                               key={item.id}
                               disabled={phone.stickers.length >= 100}
                               aria-label={`${item.name} 스티커 추가`}
-                              onClick={() => {
-                                const sticker = createSticker(
-                                  item.id,
-                                  direction,
-                                )
-                                updatePhone((previous) => ({
-                                  ...previous,
-                                  stickers: [...previous.stickers, sticker],
-                                }))
-                                setSelectedId(sticker.id)
-                              }}
+                              onClick={() => addSticker(item.id)}
                             >
                               <span style={{ color: item.color }}>
                                 {item.glyph}
@@ -318,6 +360,9 @@ function Workspace({ auth, accountId, page, setPage }: {
                             </button>
                           ))}
                         </div>
+                        <PhoneImagePicker key="sticker" kind="sticker" signedIn={!!accountId} library={library}
+                          usedImages={usedImages} disableSelection={phone.stickers.length >= 100}
+                          onChoose={(id) => addSticker(customStickerId(id))} />
                         <p className="fine-print">
                           전체 {phone.stickers.length}/100개
                         </p>
@@ -335,7 +380,7 @@ function Workspace({ auth, accountId, page, setPage }: {
                             {
                               catalog.stickers.find(
                                 (item) => item.id === selected.catalogId,
-                              )!.name
+                              )?.name ?? '개인 이미지'
                             }{' '}
                             선택됨
                           </b>
@@ -352,24 +397,17 @@ function Workspace({ auth, accountId, page, setPage }: {
                             type="range"
                             min="-180"
                             max="180"
-                            step="15"
+                            step="1"
                             value={selected.rotation}
-                            onChange={(event) =>
-                              updatePhone({
-                                ...phone,
-                                stickers: phone.stickers.map((item) =>
-                                  item.id === selected.id
-                                    ? {
-                                        ...item,
-                                        rotation: Number(event.target.value),
-                                      }
-                                    : item,
-                                ),
-                              })
-                            }
+                            onChange={(event) => adjustSticker(selected.id, { rotation: event.target.valueAsNumber })}
                           />
                           <output>{selected.rotation}°</output>
                         </label>
+                        <div className="sticker-angle-buttons" aria-label="기본 회전 각도">
+                          {[0, 90, -90, 180].map((rotation) => (
+                            <button type="button" key={rotation} onClick={() => adjustSticker(selected.id, { rotation })}>{rotation}°</button>
+                          ))}
+                        </div>
                         <label className="rotation-label">
                           크기
                           <input
@@ -378,15 +416,7 @@ function Workspace({ auth, accountId, page, setPage }: {
                             max={stickerSize.max}
                             step="5"
                             value={selected.size ?? stickerSize.default}
-                            onChange={(event) => {
-                              const size = Number(event.currentTarget.value)
-                              updatePhone((previous) => ({
-                                ...previous,
-                                stickers: previous.stickers.map((item) =>
-                                  item.id === selected.id ? { ...item, size } : item,
-                                ),
-                              }))
-                            }}
+                            onChange={(event) => adjustSticker(selected.id, { size: event.target.valueAsNumber })}
                           />
                           <output>{selected.size ?? stickerSize.default}%</output>
                         </label>
@@ -435,7 +465,7 @@ function Workspace({ auth, accountId, page, setPage }: {
                         }{' '}
                         ·{' '}
                         {
-                          catalog.wallpapers.find(
+                          phone.customWallpaper ? '개인 배경화면' : catalog.wallpapers.find(
                             (item) => item.id === phone.wallpaperId,
                           )!.name
                         }

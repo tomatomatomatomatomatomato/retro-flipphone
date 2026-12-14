@@ -5,6 +5,7 @@ export interface User {
 
 export interface Env {
   DB: D1Database
+  PHONE_IMAGES?: R2Bucket
   SUPABASE_URL: string
   SUPABASE_PUBLISHABLE_KEY: string
   ALLOWED_ORIGINS: string
