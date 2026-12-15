@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" preserveAspectRatio="none" shape-rendering="crispEdges">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#66bbee"/><stop offset=".64" stop-color="#daf7ff"/></linearGradient>
+ <g id="cloud" fill="#fff">
+  <path fill="#c5edff" d="M0 18h4v-5h8V8h6V4h15v5h12v6h8v4h8v5H0z"/>
+  <path d="M0 17h4v-6h9V7h5V2h5V0h9v3h5v5h8v5h9v4h6v3H0z"/>
+  <path d="M-7 23h12v2H-7zm60 2h14v2H53z"/>
+ </g>
+ <pattern id="air" width="172" height="120" patternUnits="userSpaceOnUse"><use href="#cloud" x="8" y="23"/><use href="#cloud" transform="translate(94 80) scale(.73)"/><path fill="#fff" d="M89 52h12v2H89zm65-21h7v2h-7z"/></pattern>
+ <g id="tree">
+  <path fill="#396c60" d="M-3 4v-24h-9v-4h-5v-6h-3v-14h4v-8h5v-6h6v-3H6v3h7v7h4v8h3v13h-4v6h-5v4H3V4z"/>
+  <path fill="#936b47" d="M-2 3v-30h4V3z"/>
+  <path fill="#369659" d="M-18-32v-11h4v-8h5v-6h6v-2H5v3h6v6h4v9h3v10h-4v6H8v3H-9v-4h-6v-5z"/>
+  <path fill="#7bc950" d="M-18-34v-9h4v-8h5v-6h6v-2H5v3h6v6h3v9h-4v5H4v-4h-6v6h-8v-4h-3v4z"/>
+  <path fill="#b8e65d" d="M-14-45v-6h6v-5h5v-2h6v5h-6v3h-5v5zm15 1h4v3H1zm-11 12h3v2h-3z"/>
+  <path fill="#247857" d="M-5-29h6v3h-6zm15-6h4v4h-4z"/>
+ </g>
+ <pattern id="grove" width="112" height="92" patternUnits="userSpaceOnUse"><use href="#tree" transform="translate(26 74) scale(1.12)"/><use href="#tree" transform="translate(88 69) scale(.9)"/><use href="#tree" transform="translate(57 85) scale(.8)"/></pattern>
+ <pattern id="grass" width="68" height="32" patternUnits="userSpaceOnUse">
+  <path fill="#6ab952" d="M8 4h2v2h3V3h2v4H8zm29 18h3v1h-3zm16-14h7v2h-7zm-35 9h4v2h-4z"/>
+  <path fill="#daf573" d="M2 24h7v2H2zm20-14h5v1h-5zm20-5h4v2h-4z"/>
+  <path fill="#fff" d="M31 11h3v2h2v3h-2v2h-3v-2h-2v-3h2z"/><path fill="#ffc127" d="M31 13h3v3h-3z"/>
+  <path fill="#ff91a5" d="M56 23h3v2h2v2h-2v2h-3v-2h-2v-2h2z"/>
+ </pattern>
+ <pattern id="fence" width="14" height="20" patternUnits="userSpaceOnUse"><path fill="#a07851" d="M0 7h14v4H0zm0 6h14v4H0zM3 4h9v16H3z"/><path fill="#fff9d7" d="M0 6h14v3H0zm0 6h14v3H0zM4 3h2V1h3v2h1v16H4z"/></pattern>
+</defs>
+<path fill="url(#sky)" d="M0 0h640v360H0z"/><path fill="url(#air)" d="M0 0h640v210H0z"/>
+<path fill="#80c9be" d="M0 179h15v-9h21v-8h24v12h40v15h370v-19h46v-8h40v9h27v9h25v-13h32v110H0z"/>
+<path fill="#6dbb72" d="M0 212h27v-8h43v-11h60v-7h395v12h38v8h38v-11h39v100H0z"/>
+<path fill="#a0d959" d="M0 229h640v131H0z"/><path fill="url(#grass)" d="M0 229h640v131H0z"/>
+<path fill="url(#grove)" d="M0 184h640v92H0z"/>
+<path fill="url(#fence)" d="M0 280h640v20H0z"/>
+<use href="#tree" transform="translate(14 344) scale(1.65)"/><use href="#tree" transform="translate(628 339) scale(1.43)"/>
+</svg>

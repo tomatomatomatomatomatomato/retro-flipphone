@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 74" shape-rendering="crispEdges">
+<defs>
+ <pattern id="paper" width="12" height="12" patternUnits="userSpaceOnUse">
+  <rect width="12" height="12" fill="#fff3cf"/><path fill="#ffe6b8" d="M0 0h3v12H0zM8 4h1v3H8zM7 5h3v1H7z"/>
+ </pattern>
+ <g id="book" stroke="#594f68"><path fill="#ff91a1" d="M0 0h5v16H0z"/><path fill="#7fc7ce" d="M5 3h5v13H5z"/><path stroke="#fff" d="M1 4h3m2 8h3"/></g>
+ <g id="flower"><path fill="#fe7995" d="M0 0h4v2h2v4H4v2H0V6h-2V2h2z"/><path fill="#fff196" d="M1 3h2v2H1z"/></g>
+</defs>
+<path fill="url(#paper)" d="M0 0h208v74H0z"/>
+<!-- Sky and curtains -->
+<path fill="#84d7f6" stroke="#754f58" stroke-width="2" d="M15 0h65v46H15z"/>
+<path fill="#fff" d="M22 14h4v-4h6V8h7v4h4v4H22zm31 6h5v-4h5v-4h6v3h6v7H53z"/>
+<path fill="#65c887" d="M16 43V24h9v4h6v5h7v-4h9v6h7v-4h5v-6h8v-2h12v22z"/>
+<path fill="#fffdeb" stroke="#90666a" d="M46 0h3v19h31v3H49v22h-3V22H15v-3h31zM8 44h76v4H8z"/>
+<path fill="#f8909e" stroke="#925374" d="M6 0h24v7h-2v6h-3v5h-4v4h-5v3h3v6h2v10H5zM68 0h20v41H73V30h3v-5h3v-4h-4v-4h-4v-7h-3z"/>
+<path fill="#ffc3c2" d="M9 0h5v17h-2v6H9zm10 0h5v7h-2v5h-3zm58 0h4v15h-2V9h-2zM8 27h5v13H8zm72 0h4v12h-4z"/>
+<path fill="#f9d873" stroke="#905468" d="M5 23h13v3H5zm72 0h11v3H77z"/>
+<!-- Shelf -->
+<use href="#book" x="158" y="2"/><use href="#book" x="168" y="2"/>
+<path fill="#bc805d" stroke="#60485e" d="M154 18h52v3h-52zm5 3h3v4h-3zm38 0h3v4h-3z"/>
+<path fill="#38a575" d="M190 13V8h-5V5h5v3h2V3h4v5h-2v5z"/>
+<path fill="#7bc1e0" stroke="#554766" d="M185 11h12v3h-2v4h-8v-4h-2z"/>
+<use href="#flower" x="194" y="1"/>
+<!-- Desk and speakers -->
+<path fill="#e7a773" stroke="#664e62" d="M0 55h208v20H0z"/><path fill="#ffd296" d="M0 56h208v4H0zm9 10h32v1H9zm160 4h39v1h-39z"/>
+<path fill="#bb7564" d="M56 60h103v4H56zm20 8h67v2H76zM12 61h20v3H12zm146 1h44v4h-44z"/>
+<path fill="#6cae61" d="M22 50h-2v-6h-6v-5h6v5h2v-9h2v12h4v-6h6v5h-5v3h-5v3h-2z"/>
+<use href="#flower" x="21" y="30"/><use href="#flower" x="29" y="36"/>
+<path fill="#ff8b8d" stroke="#684b6d" d="M14 49h16v4h-2v7H16v-7h-2z"/>
+<g stroke="#524863">
+ <path fill="#fff9dd" d="M60 37h13v23H60zm82 0h13v23h-13z"/>
+ <path fill="#8595b2" d="M63 43h7v7h-7zm82 0h7v7h-7zM64 54h5v2h-5zm82 0h5v2h-5z"/>
+ <path fill="#adc4d9" d="M91 47h32v10h6v4H84v-4h7z"/>
+ <path fill="#ffffe9" stroke-width="2" d="M77 14h60v38H77z"/>
+ <path fill="#85b4d8" d="M81 17h52v30H81z"/>
+ <path fill="#abeaff" d="M83 19h48v26H83z"/>
+ <path fill="#ff97af" d="M98 27h3v-3h5v3h2v-3h5v3h3v6h-3v3h-3v3h-2v2h-2v-2h-2v-3h-3v-3h-3z"/>
+ <path fill="#fffbed" d="M80 62h54l5 6H75zM145 64h7v5h-7z"/>
+</g>
+<path fill="#fff" d="M101 27h3v3h-3zm-10 3h1v5h-1zm-2 2h5v1h-5zm34-6h1v5h-1zm-2 2h5v1h-5z"/>
+<path fill="#72869d" d="M125 49h6v2h-6zM81 64h52v1H81zm2 2h9v1h-9zm15 0h21v1H98z"/>
+<!-- Sleeping ginger kitten -->
+<path fill="#f7af5b" stroke="#704958" stroke-width="2" d="M161 58v-9h3v-9h3v2h3v3h6v-2h3v-3h2v7h8v2h5v4h2v5h4v-4h3v6h-3v2h-35v-4z"/>
+<path fill="#fff2cb" d="M164 54h15v4h5v3h-19v-3h-1z"/>
+<path fill="#704958" d="M165 52h4v1h-4zm9 0h4v1h-4zm-4 3h3v1h-3z"/>
+<path fill="#d17a43" d="M170 46h2v3h-2zm4 0h2v3h-2zm10 2h2v5h-2zm4 1h2v4h-2z"/>
+<path fill="#6a7aaa" d="M168 34h4v1h-1v1h-1v1h2v1h-4v-1h1v-1h1v-1h-2zm6-6h5v2h-1v1h-1v1h2v1h-5v-1h1v-1h1v-1h1v-1h-3z"/>
+</svg>

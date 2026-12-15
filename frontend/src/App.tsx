@@ -30,13 +30,14 @@ import {
   createSticker,
   moveSticker,
 } from './services/phoneCustomizeService'
+import { SiteFrame, type Page } from './components/SiteFrame'
 import './App.css'
+import './retro.css'
 
 type Tool = 'color' | 'sticker' | 'wallpaper'
 const modelThumbnails: Record<string, string> = {
   metal: metalThumbnail, gloss: glossThumbnail, slider: sliderThumbnail, antenna: antennaThumbnail,
 }
-type Page = 'home' | 'customize' | 'messages' | 'credits' | 'game'
 function App() {
   const auth = useAuth()
   const [page, setPage] = useState<Page>('home')
@@ -136,53 +137,10 @@ function Workspace({ auth, accountId, page, setPage }: {
     if (saved) navigate('home')
   }
   return (
-    <div className="site-shell">
-      <header className="site-header">
-        <h1>레트로 폴더폰 꾸미기</h1>
-        <div className="header-account">
-          {editing && auth.user && (
-            <span className="header-user">
-              내 번호 {auth.user.userNumber} · {user?.creditBalance}알
-            </span>
-          )}
-          <AuthControls auth={auth} dirty={dirty} beforeLogin={beforeLogin} />
-        </div>
-      </header>
-      <div className="site-layout">
-        <aside className="sidebar">
-          <div className="menu-title">주 메뉴</div>
-          <nav aria-label="주 메뉴">
-            <button
-              className={page === 'home' ? 'active' : ''}
-              aria-current={page === 'home' ? 'page' : undefined}
-              onClick={() => navigate('home')}
-            >
-              <span aria-hidden="true">⌂</span>홈
-            </button>
-            <button
-              className={page === 'messages' ? 'active' : ''}
-              aria-current={page === 'messages' ? 'page' : undefined}
-              onClick={() => navigate('messages')}
-            >
-              <span aria-hidden="true">✉</span>문자함
-            </button>
-            <button
-              className={editing ? 'active' : ''}
-              aria-current={editing ? 'page' : undefined}
-              onClick={() => navigate('customize')}
-            >
-              <span aria-hidden="true">▣</span>폰꾸미기
-            </button>
-            <button className={page === 'credits' ? 'active' : ''}
-              aria-current={page === 'credits' ? 'page' : undefined} onClick={() => navigate('credits')}>
-              <span aria-hidden="true">○</span>알 관리
-            </button>
-            <button className={page === 'game' ? 'active' : ''}
-              aria-current={page === 'game' ? 'page' : undefined} onClick={() => navigate('game')}>
-              <span aria-hidden="true">♧</span>미니게임
-            </button>
-          </nav>
-        </aside>
+    <SiteFrame page={page} navigate={navigate} account={<>
+      {user && <span className="header-user">{user.userNumber} · {user.creditBalance}알</span>}
+      <AuthControls auth={auth} dirty={dirty} beforeLogin={beforeLogin} />
+    </>}>
         {page === 'game' ? (
           <EggGame number={user?.userNumber} model={design.name} renderPhone={preview} exit={() => navigate('home')} />
         ) : page === 'credits' ? (
@@ -535,8 +493,7 @@ function Workspace({ auth, accountId, page, setPage }: {
             </div>
           )}
         </main>}
-      </div>
-    </div>
+    </SiteFrame>
   )
 }
 
