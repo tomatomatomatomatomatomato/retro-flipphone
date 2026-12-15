@@ -177,6 +177,11 @@ h4 { color: #254c79; }
 .site-shell .direction-controls button { font-size: 11px; padding: 4px 1px; }
 .preview-bottom { padding: 5px 9px; color: #385a77; background: #edf6fc; border-top: 1px dotted var(--line); font-size: 11px; }
 .site-shell .zoom-controls button { padding: 1px 7px; font-size: 14px; }
+.site-shell .zoom-controls .center-phone { font-size: 11px; white-space: nowrap; }
+.preview-stage[data-pan] { cursor: grab; touch-action: none; user-select: none; }
+.preview-stage[data-pan] .phone-scaler { position: relative; }
+.preview-stage[data-pan="space"] * { cursor: grab; }
+.preview-stage[data-pan="moving"], .preview-stage[data-pan="moving"] * { cursor: grabbing; }
 .home-panels { align-content: start; gap: var(--gap); }
 .home-panels > .panel:first-child .info-list::before {
   display: block;

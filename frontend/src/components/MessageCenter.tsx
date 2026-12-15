@@ -12,6 +12,7 @@ type Section = keyof typeof sections
 export function MessageCenter({ userNumber, credits }: Props) {
   const [section, setSection] = useState<Section>('inbox')
   const [sent, setSent] = useState(false)
+  const [replyTo, setReplyTo] = useState('')
 
   return (
     <section className="panel message-center" aria-label="문자함 메뉴">
@@ -19,6 +20,7 @@ export function MessageCenter({ userNumber, credits }: Props) {
       <div className="message-tabs" aria-label="문자함 보기" role="group">
         {(Object.keys(sections) as Section[]).map((value) => (
           <button key={value} aria-pressed={section === value} onClick={() => {
+            setReplyTo('')
             setSection(value)
             setSent(false)
           }}>
@@ -28,16 +30,21 @@ export function MessageCenter({ userNumber, credits }: Props) {
       </div>
       {sent && <p className="message-status" role="status">문자를 보냈습니다.</p>}
       {section === 'compose'
-        ? <Compose userNumber={userNumber} credits={credits} onSent={() => {
+        ? <Compose initialRecipient={replyTo} userNumber={userNumber} credits={credits} onSent={() => {
             setSent(true)
             setSection('outbox')
           }} />
-        : <MessageList key={section} userNumber={userNumber} mailbox={section} />}
+        : <MessageList key={section} userNumber={userNumber} mailbox={section} onReply={(number) => {
+            setReplyTo(number)
+            setSection('compose')
+          }} />}
     </section>
   )
 }
 
-function MessageList({ userNumber, mailbox }: { userNumber: string; mailbox: Mailbox }) {
+function MessageList({ userNumber, mailbox, onReply }: {
+  userNumber: string; mailbox: Mailbox; onReply: (number: string) => void
+}) {
   const [result, setResult] = useState<{ messages: Message[] } | { error: string } | null>(null)
   const [reload, setReload] = useState(0)
   useEffect(() => {
@@ -75,6 +82,9 @@ function MessageList({ userNumber, mailbox }: { userNumber: string; mailbox: Mai
                   <span>보낸 번호 {message.senderNumber}</span>
                   <span>받는 번호 {message.recipientNumber}</span>
                   <time dateTime={message.sentAt}>{new Date(message.sentAt).toLocaleString('ko-KR')}</time>
+                  {mailbox === 'inbox' && (
+                    <button type="button" onClick={() => onReply(message.senderNumber)}>답장</button>
+                  )}
                 </div>
                 <p>{message.content}</p>
               </li>
@@ -84,11 +94,13 @@ function MessageList({ userNumber, mailbox }: { userNumber: string; mailbox: Mai
   )
 }
 
-function Compose({ userNumber, credits, onSent }: Props & { onSent: () => void }) {
+function Compose({ userNumber, credits, initialRecipient, onSent }: Props & {
+  initialRecipient: string; onSent: () => void
+}) {
   const { summary } = credits
   const insufficient = summary && summary.balance < summary.messageCost
   const attempt = useRef<{ recipient: string; content: string; id: string } | null>(null)
-  const [recipient, setRecipient] = useState('')
+  const [recipient, setRecipient] = useState(initialRecipient)
   const [content, setContent] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')

@@ -14,6 +14,7 @@ import { catalog } from '../services/phoneCustomizeService'
 import { stickerImageId } from '../domain/phoneImages'
 
 import { StickerArtwork } from './StickerArtwork'
+import type { usePreviewPan } from './usePreviewPan'
 import { StickerHandles } from './StickerHandles'
 import { MetalPhoneHousing } from './MetalPhoneHousing'
 import { RetroPhoneHousing } from './RetroPhoneHousing'
@@ -37,6 +38,7 @@ import {
 } from './phoneStickerGeometry'
 
 interface Props {
+  pan?: ReturnType<typeof usePreviewPan>
   gameScreen?: React.ReactNode
   phone: PhoneDecoration
   direction: Direction
@@ -51,6 +53,7 @@ interface Props {
 }
 
 export function PhonePreview({
+  pan,
   gameScreen,
   phone,
   direction,
@@ -185,10 +188,10 @@ export function PhonePreview({
     )
   }
   return (
-    <div className="preview-stage">
+    <div className="preview-stage" {...pan?.stageProps}>
       <div
         className="phone-scaler"
-        style={{ transform: `scale(${zoom / 100}) scaleX(${profileScale})` }}
+        style={{ ...pan?.position, transform: `scale(${zoom / 100}) scaleX(${profileScale})` }}
       >
         <div
           ref={surface}

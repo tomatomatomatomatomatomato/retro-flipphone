@@ -7,6 +7,7 @@ import { usePhoneImages } from './auth/usePhoneImages'
 import { usePhoneStorage } from './auth/usePhoneStorage'
 import { AuthControls, UserInfoPanel } from './components/UserInfoPanel'
 import { PhonePreview } from './components/PhonePreview'
+import { usePreviewPan } from './components/usePreviewPan'
 import { phoneFinish, selectablePhoneModels } from './domain/phoneModels'
 import metalThumbnail from './assets/model-metal.png'
 import glossThumbnail from './assets/model-gloss.png'
@@ -71,6 +72,7 @@ function Workspace({ auth, accountId, page, setPage }: {
   const [direction, setDirection] = useState<Direction>('front')
   const [tool, setTool] = useState<Tool>('color')
   const [zoom, setZoom] = useState(90)
+  const pan = usePreviewPan(zoom > 100 && (page === 'home' || page === 'customize'))
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const editing = page === 'customize'
   const canEdit = storage.status === 'ready'
@@ -114,6 +116,7 @@ function Workspace({ auth, accountId, page, setPage }: {
   }
   function preview(gameScreen?: React.ReactNode) {
     return <PhonePreview
+      pan={gameScreen ? undefined : pan}
       phone={phone}
       imageUrls={imageUrls}
       direction={gameScreen ? 'front' : direction}
@@ -192,19 +195,26 @@ function Workspace({ auth, accountId, page, setPage }: {
                 <p role="alert">{library.error} <button type="button" disabled={library.loading} onClick={library.retry}>다시 불러오기</button></p>
               )}
               <div className="preview-bottom">
-                <span>미리보기 크기</span>
+                <span title="스페이스바를 누르고 드래그하면 스티커 위에서도 이동합니다">
+                  {zoom > 100 ? '빈 곳 드래그 · 이동' : '미리보기 크기'}
+                </span>
                 <div className="zoom-controls">
+                  <button type="button" className="center-phone" disabled={zoom <= 100}
+                    onClick={pan.reset}>중앙으로</button>
                   <button
                     aria-label="축소"
                     disabled={zoom <= 60}
-                    onClick={() => setZoom((value) => value - 10)}
+                    onClick={() => {
+                      if (zoom <= 110) pan.reset()
+                      setZoom((value) => value - 10)
+                    }}
                   >
                     −
                   </button>
                   <output aria-label="확대 비율">{zoom}%</output>
                   <button
                     aria-label="확대"
-                    disabled={zoom >= 110}
+                    disabled={zoom >= 150}
                     onClick={() => setZoom((value) => value + 10)}
                   >
                     +

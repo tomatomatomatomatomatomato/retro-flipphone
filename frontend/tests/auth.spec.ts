@@ -440,6 +440,7 @@ test('messages from account A appear in A’s outbox and B’s inbox after reloa
   const senderNumber = '12345678'
   const recipientNumber = '23456789'
   const content = '안녕, 문자 테스트 📱'
+  const reply = '답장 받았어?'
   const stored: { id: number; senderNumber: string; recipientNumber: string; content: string; sentAt: string }[] = []
   try {
     for (const [account, id, number] of [[page, userId, senderNumber], [bob, bobId, recipientNumber]] as const) {
@@ -454,12 +455,13 @@ test('messages from account A appear in A’s outbox and B’s inbox after reloa
         if (path === '/api/users/me')
           return route.fulfill({ json: { user: { userNumber: number, creditBalance: 100 } } })
         if (path === '/api/credits')
-          return route.fulfill({ json: { balance: number === senderNumber ? 100-stored.length : 100, messageCost: 1, history: [] } })
+          return route.fulfill({ json: { balance: 100-stored.filter(m => m.senderNumber === number).length, messageCost: 1, history: [] } })
         if (request.method() === 'POST') {
-          expect(number).toBe(senderNumber)
           expect(path).toBe('/api/messages')
-          expect(request.postDataJSON()).toEqual({ recipientNumber, content, requestId: expect.any(String) })
-          stored.push({ id: 1, senderNumber, recipientNumber, content, sentAt: '2026-12-01T00:00:00.000Z' })
+          const target = number === senderNumber ? recipientNumber : senderNumber
+          const text = number === senderNumber ? content : reply
+          expect(request.postDataJSON()).toEqual({ recipientNumber: target, content: text, requestId: expect.any(String) })
+          stored.push({ id: stored.length+1, senderNumber: number, recipientNumber: target, content: text, sentAt: '2026-12-01T00:00:00.000Z' })
           return route.fulfill({ status: 201, json: { sent: true, credits: { balance: 99, messageCost: 1, history: [] } } })
         }
         const messages = stored.filter((message) => path.endsWith('/inbox')
@@ -495,6 +497,19 @@ test('messages from account A appear in A’s outbox and B’s inbox after reloa
     await expect(bob.getByText(content)).toBeVisible()
     await bob.getByRole('button', { name: '보낸 문자', exact: true }).click()
     await expect(bob.getByText('아직 보낸 문자가 없습니다.')).toBeVisible()
+    await bob.getByRole('button', { name: '받은 문자', exact: true }).click()
+    await bob.getByRole('button', { name: '답장' }).click()
+    await expect(bob.getByLabel('받는 번호')).toHaveValue(senderNumber)
+    await expect(bob.getByLabel('문자 내용')).toHaveValue('')
+    await bob.getByLabel('문자 내용').fill(reply)
+    await bob.getByRole('button', { name: '문자 보내기' }).click()
+    await expect(bob.getByText(reply)).toBeVisible()
+    await expect(bob.getByRole('button', { name: '답장' })).toHaveCount(0)
+    await bob.getByRole('button', { name: '문자 작성' }).click()
+    await expect(bob.getByLabel('받는 번호')).toHaveValue('')
+    await expect(bob.getByText(/보유 알 99알/)).toBeVisible()
+    await page.getByRole('button', { name: '받은 문자', exact: true }).click()
+    await expect(page.getByText(reply)).toBeVisible()
   } finally {
     await bob.close()
   }
@@ -859,6 +874,62 @@ for (const [model, title, nav] of [
     }
   })
 }
+
+test('preview pan stays independent of saved sticker coordinates at 150%', async ({ page }) => {
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const stage = page.locator('.preview-stage')
+  const phone = page.locator('.phone')
+  const star = page.locator('.placed-sticker')
+  async function drag(x: number, y: number, dx: number, dy: number) {
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x+dx,y+dy,{ steps: 3 })
+    await page.mouse.up()
+  }
+  await page.goto('/')
+  await button('폰꾸미기').click()
+  const frame = (await stage.boundingBox())!
+  for (let i=0; i<6; i++) await button('확대').click()
+  await expect(button('확대')).toBeDisabled()
+  await expect(page.getByLabel('확대 비율')).toHaveText('150%')
+  for (const model of ['초콜릿 폴더','슬라이드폰','안테나 폴더','메탈 폴더']) {
+    await button(model).click()
+    for (const view of ['왼쪽','오른쪽','뒷면','앞면']) {
+      await button(view).click()
+      const before = (await phone.boundingBox())!
+      await drag(frame.x+12,frame.y+50,30,45)
+      const after = (await phone.boundingBox())!
+      expect(after.x-before.x).toBeCloseTo(30,0)
+      expect(after.y-before.y).toBeCloseTo(45,0)
+      await button('중앙으로').click()
+      expect(await phone.boundingBox()).toEqual(before)
+    }
+  }
+  expect(await stage.boundingBox()).toEqual(frame)
+  await button('스티커').click()
+  await button('별 스티커 추가').click()
+  await drag(frame.x+12,frame.y+50,40,60)
+  const style = await star.getAttribute('style')
+  const box = (await star.boundingBox())!
+  const x = box.x+box.width/2, y = box.y+box.height/2
+  await page.mouse.move(x,y)
+  await page.keyboard.down('Space')
+  await drag(x,y,15,25)
+  await page.keyboard.up('Space')
+  expect(await star.getAttribute('style')).toBe(style)
+  expect((await star.boundingBox())!.x-box.x).toBeCloseTo(15,0)
+  const moved = await phone.boundingBox()
+  await drag(x+15,y+25,30,40)
+  expect(await phone.boundingBox()).toEqual(moved)
+  expect(await star.getAttribute('style')).not.toBe(style)
+  await page.getByRole('slider',{ name: '회전' }).press('ArrowRight')
+  await page.getByRole('slider',{ name: '크기' }).press('ArrowRight')
+  const edited = await star.getAttribute('style')
+  await button('임시 저장하기').click()
+  await page.reload()
+  await expect(star).toHaveAttribute('style',edited!)
+  await expect(page.getByLabel('확대 비율')).toHaveText('90%')
+})
 
 test('front and side stickers share one saved draft and render on their visible surfaces', async ({ page }) => {
   await page.goto('/')
