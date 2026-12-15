@@ -9,7 +9,7 @@ export const directionNames: Record<Direction, string> = {
   right: '오른쪽',
 }
 
-export const stickerSize = { min: 50, max: 150, default: 100 } as const
+export const stickerSize = { min: 50, max: 400, default: 100 } as const
 export const stickerInset = 16
 export const phoneBodyWidth = (designId: string) => phoneModel(designId).width
 

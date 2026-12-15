@@ -128,7 +128,7 @@ export function PhonePreview({
     // Normalize against the available center travel so stickers stay inside the phone.
     const scale = rect.height / 460
     if (side && projection) {
-      const delta = projection.move(current.y, (event.clientX-current.startX)/scale,
+      const delta = projection.move(current.y, (event.clientX-current.startX)/(scale*profileScale),
         (event.clientY-current.startY)/scale, !!current.wrappedSurface && isFrontSurface(current.wrappedSurface))
       onMove(current.id, current.x+delta.x, current.y+delta.y)
       return
@@ -193,6 +193,7 @@ export function PhonePreview({
         <div
           ref={surface}
           className={`phone design-${phone.designId} view-${direction}`}
+          data-editing={editable || undefined}
           style={{
             '--phone-color': color,
             '--phone-body-width': `${width}px`,
@@ -209,8 +210,10 @@ export function PhonePreview({
           {projection ? <>
             <img className="render-housing" alt="" draggable={false}
               src={projection.path + phone.colorId + '.webp'} />
-            {direction !== 'back' && <div className="render-screen" style={projection.screen}>{screen}</div>}
-            {direction === 'back' && phone.designId === 'antenna' && <time className="render-clock">{clock}</time>}
+            {direction !== 'back' && <div className={metal ? 'render-screen metal-display-glass' : 'render-screen'}
+              style={{ ...projection.screen, zIndex: gameScreen ? 3 : 1 }}>{screen}</div>}
+            {direction === 'back' && projection.clockY !== null &&
+              <time className="render-clock" style={{ top: projection.clockY }}>{clock}</time>}
           </> : continuous ? <RetroPhoneHousing {...{ direction, screen }} />
             : metal ? <MetalPhoneHousing {...{ direction, clock, screen }} /> : <>
           <div className="phone-top">
@@ -330,6 +333,7 @@ export function PhonePreview({
                 const imageUrl = imageId && imageUrls.get(imageId)
                 const placement = side ? projection?.anchor(sticker) ?? sideStickerAnchor(sticker.x, sticker.y, sign, width, phone.designId) : null
                 const x = direction === 'front' ? frontStickerX(phone.designId, sticker.x) : sticker.x
+                const top = placement?.y ?? `${projection?.displayY(sticker.y) ?? sticker.y}%`
                 return (
                   <div key={sticker.id} className="sticker-editor-item">
                   <button
@@ -337,7 +341,7 @@ export function PhonePreview({
                     className={`placed-sticker ${projection || direction !== 'back' ? 'sticker-hit-target' : ''} ${editable && sticker.id === selectedId ? 'selected' : ''}`}
                     style={{
                       left: placement ? placement.x : `${x}%`,
-                      top: placement ? placement.y : `${sticker.y}%`,
+                      top,
                       color: !projection && direction === 'back' ? item?.color : 'transparent',
                       transform: `translate(-50%, -50%) ${placement ? `${placement.matrix} ` : ''}rotate(${sticker.rotation}deg) scale(${(sticker.size ?? stickerSize.default) / 100})`,
                     }}
@@ -397,7 +401,7 @@ export function PhonePreview({
                   </button>
                   {editable && selectedId === sticker.id && (
                     <StickerHandles sticker={sticker} left={placement?.x ?? `${x}%`}
-                      top={placement?.y ?? `${sticker.y}%`} horizontalScale={profileScale}
+                      top={top} horizontalScale={profileScale}
                       onAdjust={onAdjust} onDelete={onDelete} />
                   )}
                   </div>

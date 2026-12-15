@@ -98,8 +98,12 @@ function Workspace({ auth, accountId, page, setPage }: {
     if (phone.stickers.length >= 100) return
     const sticker = createSticker(catalogId, direction)
     // Start on visible enamel, clear of the display and rear camera.
-    if (phone.designId === 'slider' || phone.designId === 'antenna') {
-      if (direction === 'front') Object.assign(sticker, { x: 19, y: 0 })
+    if (selectablePhoneModels.some(model => model.id === phone.designId)) {
+      if (direction === 'front') {
+        if (phone.designId === 'metal') sticker.x = 5
+        else if (phone.designId === 'gloss') sticker.y = 44
+        else Object.assign(sticker, { x: 19, y: 0 })
+      }
       if (direction === 'back') sticker.y = 68
     }
     updatePhone((previous) => ({ ...previous, stickers: [...previous.stickers, sticker] }))

@@ -20,12 +20,12 @@ export function StickerArtwork({ sticker, designId, direction, glyph, color, ima
     const pieces = 'pieces' in strip ? strip.pieces : [strip]
     return (
       <span key={strip.name} className="sticker-artwork sticker-fragment"
-        style={'mask' in strip ? { maskImage: `url(${strip.mask})`, maskPosition: 'center', maskSize: '220px 530px' } : undefined}
+        style={'mask' in strip ? { maskImage: `url(${strip.mask})`, maskPosition: 'center', maskSize: '220px 530px', maskRepeat: 'no-repeat' } : undefined}
         data-sticker-id={sticker.id}
         data-sticker-surface={strip.name} aria-hidden="true">
         {pieces.map(({ left, top, width, artworkCenter, across, rise, c, d }, index) => (
           <span key={index} className="sticker-strip" style={{
-            left, top, width,
+            left, top, width, height: Math.ceil(32 * size * Math.SQRT2) + 8,
             transform: `translateY(-50%) matrix(${across}, ${rise}, ${c}, ${d}, 0, 0)`,
           }}>
             <span className="projected-sticker" style={{

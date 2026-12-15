@@ -470,7 +470,6 @@
 }
 .sticker-strip {
   position: absolute;
-  height: 80px;
   overflow: hidden;
   transform-origin: left center;
 }

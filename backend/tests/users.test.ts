@@ -221,7 +221,7 @@ test('account phones are isolated and revision checks protect both creation and 
   const decoration = {
     designId: 'slim', colorId: 'pink', wallpaperId: 'night',
     stickers: [
-      { id: 'wrap', catalogId: 'star', surface: 'front-top', x: -8, y: 21, rotation: 45, size: 145 },
+      { id: 'wrap', catalogId: 'star', surface: 'front-top', x: -8, y: 21, rotation: 45, size: 400 },
       { id: 'back', catalogId: 'heart', surface: 'back', x: 0, y: 80, rotation: -90 },
       { id: 'left', catalogId: 'flower', surface: 'left-side', x: 100, y: 50, rotation: 0, size: 100 },
       { id: 'right', catalogId: 'music', surface: 'right-side', x: 55, y: 99, rotation: 180, size: 50 },

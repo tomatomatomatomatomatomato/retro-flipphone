@@ -1,3 +1,7 @@
+.phone[data-editing] .render-screen,
+.phone[data-editing] .render-screen * {
+  pointer-events: none;
+}
 .render-housing {
   position: absolute;
   width: 220px;
@@ -16,6 +20,19 @@
 }
 .phone .render-screen .phone-screen {
   margin: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  outline: 0;
+}
+.design-metal .render-screen.metal-display-glass {
+  inset: auto;
+  background: transparent;
+  border: 0;
+  border-radius: 2px;
+  box-shadow: none;
+}
+.design-metal .render-screen.metal-display-glass .phone-screen {
   width: 100%;
   height: 100%;
   border: 0;

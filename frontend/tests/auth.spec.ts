@@ -187,6 +187,11 @@ test('new models keep their own decorations and private images restore in anothe
       for (const [label, direction] of [['앞면', 'front'], ['뒷면', 'back'], ['왼쪽', 'left'], ['오른쪽', 'right']]) {
         await button(page, label).click()
         await expect(page.locator(`.phone.design-${model}.view-${direction}`)).toBeVisible()
+        const housing = page.locator('.render-housing')
+        await expect(housing).toHaveAttribute('src', new RegExp('/phones/' + model + '/' + direction + '-'))
+        await expect(page.locator('.render-screen')).toHaveCount(direction === 'back' ? 0 : 1)
+        if (model === 'metal' || model === 'gloss')
+          await expect(page.locator('.render-clock')).toHaveCount(direction === 'back' ? 1 : 0)
       }
     }
     await button(page, /슬라이드폰/).click()
@@ -218,6 +223,20 @@ test('new models keep their own decorations and private images restore in anothe
 
     await button(page, /초콜릿 폴더/).click()
     await expect(page.locator('.screen-wallpaper-image')).toHaveCount(0)
+    for (const model of [/메탈 폴더/, /초콜릿 폴더/]) {
+      await button(page, model).click()
+      await button(page, '오른쪽').click()
+      await button(page, '배경화면').click()
+      await button(page, '개인 배경화면 1 적용').click()
+      // Applying wallpaper returns the preview to the front.
+      await button(page, '오른쪽').click()
+      await expect(page.locator('.render-screen .screen-wallpaper-image')).toBeVisible()
+      await expect(page.locator('.render-screen')).toHaveCSS('overflow', 'hidden')
+      await button(page, '스티커').click()
+      await button(page, '개인 스티커 1 적용').click()
+      await expect(fragments).toHaveCount(2)
+      await expect(fragments.first()).toHaveCSS('mask-image', /right-0\.webp/)
+    }
     await button(page, /슬라이드폰/).click()
     await expect(page.locator('.screen-wallpaper-image')).toBeVisible()
     await button(page, '계정에 저장').click()
@@ -229,6 +248,13 @@ test('new models keep their own decorations and private images restore in anothe
     await expect(fresh.locator('.phone.design-slider .screen-wallpaper-image')).toBeVisible()
     await button(fresh, '왼쪽').click()
     await expect(fresh.locator('.sticker-fragment:has(img.sticker-image)')).toHaveCount(2)
+    await button(fresh, '폰꾸미기').click()
+    for (const model of [/메탈 폴더/, /초콜릿 폴더/]) {
+      await button(fresh, model).click()
+      await button(fresh, '오른쪽').click()
+      await expect(fresh.locator('.render-screen .screen-wallpaper-image')).toBeVisible()
+      await expect(fresh.locator('.sticker-fragment:has(img.sticker-image)')).toHaveCount(2)
+    }
     await bob.goto('/')
     await expect(bob.locator('.phone.design-metal')).toBeVisible()
     await expect(bob.locator('.screen-wallpaper-image')).toHaveCount(0)
@@ -777,8 +803,62 @@ test('old sticker drafts retain position and rotation when resized and saved', a
   await page.getByRole('button', { name: '임시 저장하기' }).click()
   await page.reload()
   const sticker = page.locator('.placed-sticker')
-  await expect(sticker).toHaveAttribute('style', /left: 25%; top: 40%;.*rotate\(30deg\) scale\(1.5\)/)
+  await expect(sticker).toHaveAttribute('style', /left: 25%; top: 40%;.*rotate\(30deg\) scale\(4\)/)
 })
+
+for (const [model, title, nav] of [
+  ['metal', '메탈 폴더', 276], ['gloss', '초콜릿 폴더', 276],
+  ['slider', '슬라이드폰', 253], ['antenna', '안테나 폴더', 278],
+] as const) {
+  test(`${model} sticker masks cover glass, bezel, controls and all views`, async ({ page }) => {
+    await page.goto('/')
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+    await click('폰꾸미기')
+    await click(title)
+    await click('스티커')
+    const star = page.locator('.placed-sticker')
+    const checkMask = async () => {
+      const alpha = await page.evaluate(`(async () => {
+        const target = document.querySelector('.placed-sticker')
+        const phone = target.closest('.phone')
+        const housing = phone.querySelector('.render-housing').getBoundingClientRect()
+        const box = target.getBoundingClientRect()
+        const mask = new Image()
+        mask.src = getComputedStyle(phone.querySelector('.sticker-fragment')).maskImage.slice(5,-2)
+        await mask.decode()
+        const ctx = document.createElement('canvas').getContext('2d')
+        const x = (box.x + box.width/2 - housing.x) / housing.width * mask.width
+        const y = (box.y + box.height/2 - housing.y) / housing.height * mask.height
+        ctx.drawImage(mask, Math.floor(x), Math.floor(y), 1, 1, 0, 0, 1, 1)
+        return ctx.getImageData(0,0,1,1).data[3]
+      })()`)
+      expect(alpha).toBeGreaterThan(180)
+    }
+    await click('별 스티커 추가')
+    const phone = (await page.locator('.phone').boundingBox())!
+    const screen = (await page.locator('.render-screen').boundingBox())!
+    const center = phone.x + phone.width/2
+    for (const [x,y] of [[center,screen.y+screen.height/2], [screen.x,screen.y+screen.height/2],
+      [center,phone.y+nav*phone.height/460], [center,phone.y+359*phone.height/460],
+      [phone.x+12,phone.y+22]]) {
+      const box = (await star.boundingBox())!
+      await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
+      await page.mouse.down()
+      await page.mouse.move(x,y,{ steps: 4 })
+      await page.mouse.up()
+      const moved = (await star.boundingBox())!
+      expect(Math.hypot(moved.x+moved.width/2-x,moved.y+moved.height/2-y)).toBeLessThan(3)
+      await checkMask()
+    }
+    await star.press('Delete')
+    for (const direction of ['뒷면','왼쪽','오른쪽']) {
+      await click(direction)
+      await click('별 스티커 추가')
+      await checkMask()
+      await star.press('Delete')
+    }
+  })
+}
 
 test('front and side stickers share one saved draft and render on their visible surfaces', async ({ page }) => {
   await page.goto('/')
@@ -795,7 +875,7 @@ test('front and side stickers share one saved draft and render on their visible 
     await expect(placed).toHaveCount(0)
     await addStar.click()
     const edge = await placed.boundingBox()
-    const lid = await page.locator('.phone-top').boundingBox()
+    const lid = await page.locator('.render-housing').boundingBox()
     expect(edge).toBeTruthy()
     expect(lid).toBeTruthy()
     const center = edge!.x + edge!.width / 2
@@ -920,7 +1000,7 @@ test('rendered colors and panel masks decode in all four views', async ({ page }
     canvas.height = 1060
     const ctx = canvas.getContext('2d', {willReadFrequently:true})
     const samples = []
-    for (const model of ['slider', 'antenna']) {
+    for (const model of ['slider', 'antenna', 'metal', 'gloss']) {
       for (const view of ['front', 'back', 'left', 'right']) {
         for (const finish of ['0','1','silver','blue','pink','cream','mint','purple']) {
           const img = new Image()

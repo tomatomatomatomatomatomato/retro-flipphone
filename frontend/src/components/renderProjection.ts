@@ -2,12 +2,18 @@ import { isFrontSurface, phoneBodyWidth, stickerInset, type Direction, type Stic
 import { stickerTravelY, frontStickerX } from './phoneStickerGeometry'
 import slider from './slider.json'
 import antenna from './antenna.json'
+import metal from './metal.json'
+import gloss from './gloss.json'
+
+const models = { slider, antenna, metal, gloss }
 
 const legacy = import.meta.env.DEV && new URLSearchParams(location.search).get('housing') === 'css'
 
 export function renderProjection(id: string, direction: Direction) {
-  if ((id !== 'slider' && id !== 'antenna') || legacy) return null
-  const data = id === 'slider' ? slider : antenna
+  if (!Object.hasOwn(models, id) || legacy) return null
+  const data = models[id as keyof typeof models]
+  const clockY = 'clockY' in data ? data.clockY : id === 'antenna' ? 92 : null
+  const roundedFront = direction === 'front' && (id === 'metal' || id === 'gloss')
   const { yaw, pitch } = data.views[direction]
   const width: number = phoneBodyWidth(id)
   const back = direction === 'back'
@@ -30,8 +36,17 @@ export function renderProjection(id: string, direction: Direction) {
     return y < data.panels[0][1] ? 0 : 1
   }
 
+  // Keep saved percentages unchanged when an old anchor falls in the hinge gap.
+  function displayY(percent: number) {
+    const y = stickerInset + percent * stickerTravelY / 100
+    const end = data.panels[0][1], start = data.panels[1][0]
+    if (end >= start || y <= end-9 || y >= start+9) return percent
+    const nearest = y < (end+start)/2 ? end-9 : start+9
+    return (nearest-stickerInset)*100/stickerTravelY
+  }
+
   function fragments(sticker: StickerPlacement) {
-    const y = stickerInset + sticker.y * stickerTravelY / 100
+    const y = stickerInset + displayY(sticker.y) * stickerTravelY / 100
     const panel = panelAt(y)
     const [, , face, depth] = data.panels[panel]
     const front = isFrontSurface(sticker.surface)
@@ -48,8 +63,20 @@ export function renderProjection(id: string, direction: Direction) {
     // Split it at the seam so the two logical surfaces share the same endpoint.
     const seam = sign > 0 ? width : 0
     const bevel = 5
+    // At zero yaw only the rounded shoulders of the side surfaces are visible.
+    if (roundedFront) strips.push(
+      { name: 'right-side', start: -bevel, end: 0, edge: true },
+      { name: 'left-side', start: width, end: width+bevel, edge: true })
     function point(t: number) {
       if (back) return { x: t, y }
+      if (roundedFront) {
+        const edge = t < width/2 ? -1 : 1
+        const distance = edge < 0 ? -t : t-width
+        if (distance > -bevel) {
+          const theta = (distance/bevel+1)*Math.PI/4
+          return project(edge*(width/2-bevel+bevel*Math.sin(theta)),y,face)
+        }
+      }
       const offset = sign*(t-seam)
       if (!side || offset <= -bevel) return project(t-width/2,y,face)
       if (offset >= bevel) return project(sign*width/2,y,face-offset)
@@ -59,7 +86,9 @@ export function renderProjection(id: string, direction: Direction) {
     return strips.filter(s => center+radius>s.start && center-radius<s.end).map(s => {
       const across = back ? 1 : s.edge ? -sign*u : a
       const rise = back ? 0 : s.edge ? -sign*v : b
-      const cuts = side ? [-1,-.5,.5,1].map(k => seam+k*bevel).filter(t => t>s.start && t<s.end) : []
+      const breaks = roundedFront ? [-bevel/2,bevel/2,bevel,width-bevel,width-bevel/2,width+bevel/2]
+        : side ? [-1,-.5,.5,1].map(k => seam+k*bevel) : []
+      const cuts = breaks.filter(t => t>s.start && t<s.end)
       const bounds = [s.start,...cuts,s.end]
       const pieces = bounds.slice(1).flatMap((end,i) => {
         const start = bounds[i]
@@ -70,7 +99,8 @@ export function renderProjection(id: string, direction: Direction) {
           across:(q.x-p.x)/length, rise:(q.y-p.y)/length, c:0, d }]
       })
       const hit = point(Math.max(s.start,Math.min(s.end,center)))
-      return { name:s.name, pieces, across, rise, hitX:hit.x, hitY:hit.y, mask:path+panel+'.webp' }
+      const mask = `/phones/${id}/sticker-${direction}-${panel}.webp`
+      return { name:s.name, pieces, across, rise, hitX:hit.x, hitY:hit.y, mask }
     })
   }
   function anchor(sticker: StickerPlacement) {
@@ -86,7 +116,7 @@ export function renderProjection(id: string, direction: Direction) {
   function thickness(y: number) {
     return data.panels[panelAt(stickerInset+y*stickerTravelY/100)][3]
   }
-  return { path, screen, anchor, fragments, move, thickness }
+  return { path, screen, clockY, anchor, fragments, move, thickness, displayY }
 }
 
 export type Projection = NonNullable<ReturnType<typeof renderProjection>>
