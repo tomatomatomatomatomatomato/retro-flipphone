@@ -9,6 +9,10 @@ import { sendMessage } from './services/messageService'
 import { saveDecoration } from './services/phoneDecorationService'
 import { deleteImage, getImage, uploadImage } from './services/phoneImageService'
 import { bootstrapUser } from './services/userService'
+import { CreditRepository } from './repositories/creditRepository'
+import { giftCredits } from './services/creditService'
+import { GameRepository } from './repositories/gameRepository'
+import { gameRecord } from './services/gameService'
 
 const messageRoutes = {
   '/api/messages': 'POST',
@@ -49,6 +53,8 @@ export async function handleRequest(
     return new Response(null, { status: 204, headers })
   const path = new URL(request.url).pathname
   const phoneRoute = path === '/api/phone-decoration'
+  const gameRoute = path === '/api/games/egg-bird/best'
+  const creditRoute = path === '/api/credits' || path === '/api/credits/gifts'
   const imageCollection = path === '/api/phone-images'
   const imageId = path.startsWith('/api/phone-images/') ? path.slice('/api/phone-images/'.length) : null
   const imageRoute = imageCollection || isImageId(imageId)
@@ -56,9 +62,10 @@ export async function handleRequest(
     ? messageRoutes[path as keyof typeof messageRoutes]
     : undefined
   try {
-    if (!phoneRoute && !imageRoute && !messageMethod && path !== '/api/users/me' && path !== '/api/users/me/bootstrap')
+    if (!gameRoute && !creditRoute && !phoneRoute && !imageRoute && !messageMethod && path !== '/api/users/me' && path !== '/api/users/me/bootstrap')
       throw new ApiError(404, 'NOT_FOUND', '요청한 API가 없습니다.')
-    const expected = phoneRoute ? ['GET', 'PUT'] : imageCollection ? ['GET', 'POST']
+    const expected = creditRoute ? [path.endsWith('/gifts') ? 'POST' : 'GET']
+      : phoneRoute || gameRoute ? ['GET', 'PUT'] : imageCollection ? ['GET', 'POST']
       : imageRoute ? ['GET', 'DELETE'] : [messageMethod ?? (path.endsWith('/bootstrap') ? 'POST' : 'GET')]
     if (!expected.includes(request.method)) {
       headers.set('Allow', `${expected.join(', ')}, OPTIONS`)
@@ -76,6 +83,12 @@ export async function handleRequest(
         : await repository.findByAuthId(authId)
     if (!user)
       throw new ApiError(404, 'USER_NOT_FOUND', '사용자 등록이 필요합니다.')
+    if (gameRoute) return json({ best: await gameRecord(new GameRepository(env.DB), authId, request) })
+    if (creditRoute) {
+      const credits = new CreditRepository(env.DB)
+      if (request.method === 'POST') await giftCredits(credits, authId, user, request)
+      return json(await credits.summary(authId))
+    }
     if (imageRoute) {
       const bucket = env.PHONE_IMAGES
       if (!bucket) throw new ApiError(503, 'IMAGE_STORAGE_UNAVAILABLE', '이미지 저장소 연결을 확인해 주세요.')
@@ -99,7 +112,7 @@ export async function handleRequest(
       const messages = new MessageRepository(env.DB)
       if (messageMethod === 'POST') {
         await sendMessage(messages, authId, request)
-        return json({ sent: true }, 201)
+        return json({ sent: true, credits: await new CreditRepository(env.DB).summary(authId) }, 201)
       }
       const mailbox = path === '/api/messages/inbox' ? 'inbox' : 'outbox'
       return json({ messages: await messages.list(authId, mailbox) })
@@ -112,6 +125,7 @@ export async function handleRequest(
         : new ApiError(
             503,
             'DATA_UNAVAILABLE',
+            gameRoute ? '게임 기록을 처리하지 못했습니다. 다시 시도해 주세요.' :
             imageRoute ? '이미지 요청을 처리하지 못했습니다. 다시 시도해 주세요.' : phoneRoute
               ? '계정 꾸미기를 처리하지 못했습니다. 다시 시도해 주세요.'
               : messageMethod

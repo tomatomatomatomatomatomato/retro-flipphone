@@ -1,4 +1,5 @@
 import { apiBaseUrl } from '../lib/supabaseClient'
+import { parseCredits } from './creditApiRepository'
 
 export type Mailbox = 'inbox' | 'outbox'
 
@@ -12,7 +13,7 @@ export interface Message {
 
 async function request(
   token: string,
-  mailboxOrDraft: Mailbox | { recipientNumber: string; content: string },
+  mailboxOrDraft: Mailbox | { recipientNumber: string; content: string; requestId: string },
   signal: AbortSignal,
 ) {
   const listing = typeof mailboxOrDraft === 'string'
@@ -67,10 +68,11 @@ export async function requestMailbox(token: string, mailbox: Mailbox, signal: Ab
 
 export async function postMessage(
   token: string,
-  draft: { recipientNumber: string; content: string },
+  draft: { recipientNumber: string; content: string; requestId: string },
   signal: AbortSignal,
 ) {
   const data = await request(token, draft, signal)
   if (data?.sent !== true)
     throw new Error('전송 결과를 확인할 수 없습니다. 다시 보내기 전에 보낸 문자를 확인해 주세요.')
+  return parseCredits(data.credits)
 }

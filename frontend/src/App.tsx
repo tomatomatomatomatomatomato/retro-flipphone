@@ -1,5 +1,8 @@
 ﻿import { useState } from 'react'
 import { useAuth } from './auth/useAuth'
+import { EggGame } from './components/EggGame'
+import { useCredits } from './auth/useCredits'
+import { CreditCenter } from './components/CreditCenter'
 import { usePhoneImages } from './auth/usePhoneImages'
 import { usePhoneStorage } from './auth/usePhoneStorage'
 import { AuthControls, UserInfoPanel } from './components/UserInfoPanel'
@@ -33,7 +36,7 @@ type Tool = 'color' | 'sticker' | 'wallpaper'
 const modelThumbnails: Record<string, string> = {
   metal: metalThumbnail, gloss: glossThumbnail, slider: sliderThumbnail, antenna: antennaThumbnail,
 }
-type Page = 'home' | 'customize' | 'messages'
+type Page = 'home' | 'customize' | 'messages' | 'credits' | 'game'
 function App() {
   const auth = useAuth()
   const [page, setPage] = useState<Page>('home')
@@ -49,6 +52,8 @@ function Workspace({ auth, accountId, page, setPage }: {
   setPage: (page: Page) => void
 }) {
   const storage = usePhoneStorage(accountId, auth.signedIn)
+  const credits = useCredits(auth.user?.userNumber, page)
+  const user = auth.user && { ...auth.user, creditBalance: credits.summary?.balance ?? auth.user.creditBalance }
   const library = usePhoneImages(accountId)
   const { decoration: phone, savedAt, dirty } = storage
   const imageUrls = new Map<string, string>()
@@ -102,6 +107,21 @@ function Workspace({ auth, accountId, page, setPage }: {
   function setWallpaper(customWallpaper: PhoneDecoration['customWallpaper']) {
     updatePhone((previous) => ({ ...previous, customWallpaper }))
   }
+  function preview(gameScreen?: React.ReactNode) {
+    return <PhonePreview
+      phone={phone}
+      imageUrls={imageUrls}
+      direction={gameScreen ? 'front' : direction}
+      zoom={gameScreen ? 124 : zoom}
+      gameScreen={gameScreen}
+      editable={editing && canEdit}
+      selectedId={selectedId}
+      onSelect={setSelectedId}
+      onMove={(id, x, y) => updatePhone(previous => moveSticker(previous, id, x, y))}
+      onDelete={removeSticker}
+      onAdjust={adjustSticker}
+    />
+  }
   function navigate(next: Page) {
     setPage(next)
     setSelectedId(null)
@@ -122,7 +142,7 @@ function Workspace({ auth, accountId, page, setPage }: {
         <div className="header-account">
           {editing && auth.user && (
             <span className="header-user">
-              내 번호 {auth.user.userNumber} · {auth.user.creditBalance}알
+              내 번호 {auth.user.userNumber} · {user?.creditBalance}알
             </span>
           )}
           <AuthControls auth={auth} dirty={dirty} beforeLogin={beforeLogin} />
@@ -153,18 +173,30 @@ function Workspace({ auth, accountId, page, setPage }: {
             >
               <span aria-hidden="true">▣</span>폰꾸미기
             </button>
-            <button disabled>
-              <span aria-hidden="true">○</span>알 관리<small>준비 중</small>
+            <button className={page === 'credits' ? 'active' : ''}
+              aria-current={page === 'credits' ? 'page' : undefined} onClick={() => navigate('credits')}>
+              <span aria-hidden="true">○</span>알 관리
             </button>
-            <button disabled>
-              <span aria-hidden="true">♧</span>미니게임<small>준비 중</small>
+            <button className={page === 'game' ? 'active' : ''}
+              aria-current={page === 'game' ? 'page' : undefined} onClick={() => navigate('game')}>
+              <span aria-hidden="true">♧</span>미니게임
             </button>
           </nav>
         </aside>
-        {page === 'messages' ? (
+        {page === 'game' ? (
+          <EggGame number={user?.userNumber} model={design.name} renderPhone={preview} exit={() => navigate('home')} />
+        ) : page === 'credits' ? (
+          <main aria-label="알 관리">
+            {user ? <CreditCenter number={user.userNumber} credits={credits} />
+              : <section className="panel message-center">
+                  <div className="panel-heading"><h3>알 관리</h3></div>
+                  <p className="message-content" role="status">Google 로그인 후 알을 관리할 수 있습니다.</p>
+                </section>}
+          </main>
+        ) : page === 'messages' ? (
           <main aria-label="문자함">
             {auth.user ? (
-              <MessageCenter key={auth.user.userNumber} userNumber={auth.user.userNumber} />
+              <MessageCenter key={auth.user.userNumber} userNumber={auth.user.userNumber} credits={credits} />
             ) : (
               <section className="panel message-center">
                 <div className="panel-heading"><h3>문자함</h3></div>
@@ -193,20 +225,7 @@ function Workspace({ auth, accountId, page, setPage }: {
                   </button>
                 ))}
               </div>
-              <PhonePreview
-                phone={phone}
-                imageUrls={imageUrls}
-                direction={direction}
-                zoom={zoom}
-                editable={editing && canEdit}
-                selectedId={selectedId}
-                onSelect={setSelectedId}
-                onMove={(id, x, y) =>
-                  updatePhone((previous) => moveSticker(previous, id, x, y))
-                }
-                onDelete={removeSticker}
-                onAdjust={adjustSticker}
-              />
+              {preview()}
               {!editing && library.error && usedImages.size > 0 && (
                 <p role="alert">{library.error} <button type="button" disabled={library.loading} onClick={library.retry}>다시 불러오기</button></p>
               )}
@@ -441,7 +460,7 @@ function Workspace({ auth, accountId, page, setPage }: {
               </section>
             ) : (
               <div className="home-panels">
-                <UserInfoPanel user={auth.user} />
+                <UserInfoPanel user={user} />
                 <section className="panel">
                   <div className="panel-heading">
                     <h3>내 폰 꾸미기</h3>

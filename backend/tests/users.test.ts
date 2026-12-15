@@ -102,6 +102,15 @@ before(async () => {
   // Prepare complete triggers, whose bodies contain their own semicolons.
   const imageStatements = imageSchema.match(/CREATE TRIGGER[\s\S]*?\nEND;|CREATE (?:TABLE|INDEX)[\s\S]*?;/g) ?? []
   await db.batch(imageStatements.map((sql) => db.prepare(sql)))
+  await db.prepare("INSERT INTO users(auth_user_id,user_number) VALUES ('legacy','99999999')").run()
+  const credits = await readFile(new NodeURL('../migrations/0005_credits.sql', import.meta.url), 'utf8')
+  // Split on blank lines around trigger bodies instead of splitting their internal SQL.
+  for (const block of credits.replace(/--[^\n]*/g, '').trim().split(/\r?\n\s*\r?\n/)) {
+    const commands = block.trim().startsWith('CREATE TRIGGER') ? [block] : block.split(';')
+    for (const sql of commands) if (sql.trim()) await db.prepare(sql).run()
+  }
+  assert.equal(await db.prepare("SELECT credit_balance FROM users WHERE auth_user_id='legacy'").first('credit_balance'), 100)
+  await db.prepare(await readFile(new NodeURL('../migrations/0006_game_scores.sql', import.meta.url), 'utf8')).run()
   env = {
     DB: db,
     PHONE_IMAGES: (await mf.getR2Bucket('PHONE_IMAGES')) as unknown as R2Bucket,
@@ -111,13 +120,99 @@ before(async () => {
   }
 })
 beforeEach(async () => {
+  await db.prepare('DELETE FROM game_scores').run()
   await db.prepare('DELETE FROM phone_decorations').run()
   await db.prepare('DELETE FROM phone_images').run()
+  await db.prepare('DELETE FROM credit_transactions').run()
   await db.prepare('DELETE FROM messages').run()
   await db.prepare('DELETE FROM users').run()
 })
 after(async () => {
   await mf?.dispose()
+})
+
+function gift(amount: unknown, recipientNumber = '23456789', requestId = crypto.randomUUID() as string, token = 'alice') {
+  return handleRequest(new Request('http://localhost/api/credits/gifts', {
+    method: 'POST', headers: token ? { Authorization: 'Bearer ' + token } : {},
+    body: JSON.stringify({ amount, recipientNumber, requestId, senderId: charlie }),
+  }), env, authFetch)
+}
+
+async function credits(token: string) {
+  const response = await call('/api/credits', token)
+  assert.equal(response.status, 200)
+  return await response.json() as { balance: number; messageCost: number; history: { kind: string; peer: string }[] }
+}
+
+test('gifts are private and idempotent, opening grant survives login even after spending everything', async () => {
+  await registerMessageUsers()
+  assert.equal((await call('/api/credits')).status, 401)
+  assert.equal((await gift(1, undefined, undefined, '')).status, 401)
+  for (const amount of [0, -1, 1.5, '2', null, Number.MAX_SAFE_INTEGER + 1])
+    assert.equal((await gift(amount)).status, 400)
+  assert.equal((await gift(5, '12345678')).status, 400)
+  assert.equal((await gift(5, '123')).status, 400)
+  assert.equal((await gift(5, '99999999')).status, 404)
+  assert.equal((await gift(101)).status, 409)
+  assert.equal((await credits('alice')).balance, 100)
+  assert.equal((await credits('bob')).balance, 100)
+  const key = crypto.randomUUID()
+  const results = await Promise.all([gift(100, undefined, key), gift(100, undefined, key)])
+  assert.deepEqual(results.map(r => r.status), [200, 200])
+  assert.equal((await gift(99, undefined, key)).status, 409)
+  assert.equal((await call('/api/users/me/bootstrap', 'alice', 'POST')).status, 200)
+  const a = await credits('alice')
+  const b = await credits('bob')
+  assert.equal(a.balance, 0)
+  assert.equal(b.balance, 200)
+  assert.equal(a.messageCost, 1)
+  assert.deepEqual(a.history.map(t => t.kind), ['sent', 'initial'])
+  assert.equal(b.history[0].kind, 'received')
+  assert.equal(b.history[0].peer, '12345678')
+  assert.equal((await credits('charlie')).history.length, 1)
+  const failed = await send('alice', { recipientNumber: '23456789', content: 'hello' })
+  assert.equal(failed.status, 409)
+  assert.match(await failed.text(), /INSUFFICIENT_CREDITS/)
+  assert.equal(await db.prepare('SELECT COUNT(*) FROM messages').first('COUNT(*)'), 0)
+})
+
+test('concurrent messages and gifts cannot overdraw, replay a message or charge a failed insert', async () => {
+  await registerMessageUsers()
+  const draft = { recipientNumber: '23456789', content: 'hello', requestId: crypto.randomUUID() }
+  assert.equal((await send('alice', { ...draft, recipientNumber: '99999999' })).status, 404)
+  assert.equal((await credits('alice')).balance, 100)
+  await Promise.all([send('alice', draft), send('alice', draft)])
+  assert.equal((await credits('alice')).balance, 99)
+  assert.equal((await credits('alice')).history[0].kind, 'message')
+  await gift(96)
+  const results = await Promise.all(Array.from({ length: 10 }, (_, i) =>
+    i % 2 ? gift(1) : send('alice', { ...draft, requestId: crypto.randomUUID() })))
+  assert.equal(results.filter(r => r.ok).length, 3)
+  assert.equal(results.filter(r => r.status === 409).length, 7)
+  const count = await db.prepare('SELECT COUNT(*) AS n FROM messages').first<number>('n')
+  assert.equal((await credits('alice')).balance, 0)
+  assert.equal((await credits('bob')).balance + Number(count), 200)
+})
+
+test('game best is authenticated, monotonic, independent of credits and isolated across accounts', async () => {
+  await registerMessageUsers()
+  const path = '/api/games/egg-bird/best'
+  const submit = (score: unknown, token = 'alice') => handleRequest(new Request('http://localhost' + path, {
+    method: 'PUT', headers: token ? { Authorization: 'Bearer ' + token } : {},
+    body: JSON.stringify({ score, auth_user_id: bob }),
+  }), env, authFetch)
+  assert.equal((await call(path)).status, 401)
+  assert.equal((await submit(99, '')).status, 401)
+  assert.deepEqual(await (await call(path, 'alice')).json(), { best: 0 })
+  for (const value of [null, '3', -1, 1.2, 2147483648])
+    assert.equal((await submit(value)).status, 400)
+  assert.deepEqual(await (await submit(5)).json(), { best: 5 })
+  await Promise.all([submit(12), submit(9), submit(14)])
+  assert.deepEqual(await (await submit(2)).json(), { best: 14 })
+  assert.deepEqual(await (await call(path, 'alice')).json(), { best: 14 })
+  assert.deepEqual(await (await call(path, 'bob')).json(), { best: 0 })
+  assert.equal((await credits('alice')).balance, 100)
+  assert.equal((await credits('alice')).history.length, 1)
 })
 
 test('account phones are isolated and revision checks protect both creation and updates', async () => {
@@ -247,7 +342,7 @@ test('Google account A sends to B, with both mailboxes scoped to the verified ac
 
   const response = await send('alice', { ...draft, senderNumber: '34567890', senderId: charlie })
   assert.equal(response.status, 201)
-  assert.deepEqual(await response.json(), { sent: true })
+  assert.equal((await response.json() as { sent: boolean }).sent, true)
   const inbox = await call('/api/messages/inbox', 'bob')
   assert.equal(inbox.headers.get('Cache-Control'), 'no-store')
   const { messages } = await inbox.json() as { messages: {
@@ -267,8 +362,8 @@ test('Google account A sends to B, with both mailboxes scoped to the verified ac
   assert.deepEqual(await (await call('/api/messages/outbox', 'bob')).json(), { messages: [] })
   assert.equal((await call(`/api/messages/${messages[0].id}`, 'charlie')).status, 404)
   assert.deepEqual(
-    (await db.prepare('SELECT credit_balance FROM users').all()).results,
-    Array.from({ length: 3 }, () => ({ credit_balance: 0 })),
+    (await db.prepare('SELECT credit_balance FROM users ORDER BY user_number').all()).results,
+    [99, 100, 100].map(credit_balance => ({ credit_balance })),
   )
 })
 
@@ -322,7 +417,7 @@ test('first login creates one row; relogin and GET preserve number and balance',
     user: { userNumber: string; creditBalance: number }
   }
   assert.match(first.user.userNumber, /^[1-9]\d{7}$/)
-  assert.equal(first.user.creditBalance, 0)
+  assert.equal(first.user.creditBalance, 100)
   await db
     .prepare('UPDATE users SET credit_balance = 17 WHERE auth_user_id = ?1')
     .bind(alice)

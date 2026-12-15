@@ -12,11 +12,12 @@ export function sendMessage(
   userNumber: string,
   recipientNumber: string,
   content: string,
+  requestId: string,
   signal: AbortSignal,
 ) {
   return postMessage(
     authService.getAccessToken(userNumber),
-    { recipientNumber, content },
+    { recipientNumber, content, requestId },
     signal,
   )
 }

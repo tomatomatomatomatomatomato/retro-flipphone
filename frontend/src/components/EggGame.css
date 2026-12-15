@@ -1,0 +1,31 @@
+.egg-game .preview-stage { height: 650px; }
+.egg-game .game-screen { background: #91d4f4; z-index: 3; }
+/* Compensate for the metal housing's 1.08 horizontal scale inside the glass only. */
+.egg-game .design-metal canvas { transform: scaleX(calc(1 / 1.08)); }
+.game-screen canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  touch-action: none;
+  cursor: pointer;
+  outline: none;
+}
+.egg-game .sticker-artwork, .egg-game .sticker-surface { pointer-events: none; }
+.game-body { padding: 16px; line-height: 1.7; }
+.game-body p { margin: 10px 0; }
+.game-body kbd { background: #f5f8fc; border: 1px solid #a1b5c8; border-bottom-width: 2px; padding: 1px 5px; }
+.game-points { display: flex; text-align: center; background: #eff8ff; border: 1px solid #bfd3e5; }
+.game-points div { flex: 1; padding: 8px; }
+.game-points div + div { border-left: 1px dotted #9ab3cd; }
+.game-points output { display: block; color: #195482; font: bold 24px monospace; }
+.game-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 8px; }
+.game-buttons button { padding: 7px 12px; }
+.game-body small { color: #47637e; }
+@media (max-width: 800px) {
+  .egg-game .workspace { gap: 8px; }
+  .egg-game .preview-stage { height: 540px; }
+  .egg-game .phone-scaler { scale: .84; }
+  .game-body { padding: 10px; }
+}

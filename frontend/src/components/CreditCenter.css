@@ -1,0 +1,11 @@
+.credit-total {
+  background: #eef7ff;
+  border: 1px solid #b4d0e8;
+  padding: 12px;
+}
+.credit-total strong { margin-left: 8px; font-size: 20px; color: #155887; }
+.credit-center .message-form { padding: 10px 0 18px; }
+.credit-center .message-list-heading, .credit-center .message-meta { margin-bottom: 4px; }
+.credit-center .gain { color: #116258; }
+.credit-center .spent { color: #a44143; }
+.credit-center input { max-width: 100%; }

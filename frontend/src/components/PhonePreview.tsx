@@ -37,6 +37,7 @@ import {
 } from './phoneStickerGeometry'
 
 interface Props {
+  gameScreen?: React.ReactNode
   phone: PhoneDecoration
   direction: Direction
   zoom: number
@@ -50,6 +51,7 @@ interface Props {
 }
 
 export function PhonePreview({
+  gameScreen,
   phone,
   direction,
   zoom,
@@ -102,7 +104,7 @@ export function PhonePreview({
   const color = phoneFinish(phone.designId, catalog.colors.find((item) => item.id === phone.colorId)!)
   const wallpaper = phone.customWallpaper
   const wallpaperUrl = wallpaper && imageUrls.get(wallpaper.assetId)
-  const screen = (
+  const screen = gameScreen ? <div className="phone-screen game-screen">{gameScreen}</div> : (
     <div className={`phone-screen wallpaper-${phone.wallpaperId}${wallpaperUrl ? ' personal-wallpaper' : ''}`}>
       {wallpaper && wallpaperUrl && (
         <img className="screen-wallpaper-image" src={wallpaperUrl} alt=""

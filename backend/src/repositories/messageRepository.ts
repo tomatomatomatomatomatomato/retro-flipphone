@@ -1,3 +1,5 @@
+import { checkRequest, creditWrite } from './creditRepository'
+
 export type Mailbox = 'inbox' | 'outbox'
 
 interface Message {
@@ -11,15 +13,20 @@ interface Message {
 export class MessageRepository {
   constructor(private readonly db: D1Database) {}
 
-  async send(senderId: string, recipientNumber: string, content: string) {
-    const result = await this.db
+  async send(senderId: string, recipientNumber: string, content: string, requestId: string) {
+    await creditWrite(this.db
       .prepare(`
-        INSERT INTO messages (sender_id, recipient_id, content)
-        SELECT ?1, auth_user_id, ?3 FROM users WHERE user_number = ?2
+        INSERT INTO messages (sender_id, recipient_id, content, request_id)
+        SELECT ?1, auth_user_id, ?3, ?4 FROM users WHERE user_number = ?2
+        ON CONFLICT(sender_id, request_id) DO NOTHING
       `)
-      .bind(senderId, recipientNumber, content)
-      .run()
-    return result.meta.changes === 1
+      .bind(senderId, recipientNumber, content, requestId)
+      .run(), true)
+    checkRequest(await this.db.prepare(`
+      SELECT (u.user_number = ?2 AND m.content = ?3) AS matches
+      FROM messages m JOIN users u ON u.auth_user_id = m.recipient_id
+      WHERE m.sender_id = ?1 AND m.request_id = ?4
+    `).bind(senderId, recipientNumber, content, requestId).first<{ matches: number }>())
   }
 
   async list(authId: string, mailbox: Mailbox) {

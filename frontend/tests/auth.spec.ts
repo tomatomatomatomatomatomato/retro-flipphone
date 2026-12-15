@@ -293,6 +293,121 @@ test('browser draft is imported only after confirmation and server storage wins 
   expect(fixture.phones.get(userId)?.decoration.otherModels?.square.stickers[0].id).toBe('old-star')
 })
 
+test('egg bird score sync across browser sessions and recoverable save failure', async ({ page, browser, baseURL }) => {
+  let best = 0
+  let fail = false
+  const other = await browser.newPage({ baseURL })
+  try {
+    for (const client of [page, other]) {
+      await seed(client)
+      await authRoutes(client)
+      await goodApi(client)
+      await client.route('http://localhost:8788/api/games/egg-bird/best', route => {
+        const request = route.request()
+        expect(request.headers().authorization).toMatch(/^Bearer /)
+        if (request.method() === 'PUT') {
+          if (fail) return route.abort()
+          best = Math.max(best, request.postDataJSON().score)
+        }
+        return route.fulfill({ json: { best } })
+      })
+    }
+    await page.clock.install({ time: new Date('2026-12-15T10:00:00Z') })
+    await page.goto('/')
+    await expect(page.getByTestId('user-number')).toContainText('1234')
+    await page.getByRole('button', { name: '미니게임' }).click()
+    await page.clock.pauseAt(new Date('2026-12-15T10:00:30Z'))
+    await page.getByRole('button', { name: '게임 시작' }).click()
+    async function passGate() {
+      await page.clock.runFor(512)
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.press('Space')
+        await page.clock.runFor(656)
+      }
+      await expect(page.getByLabel('게임 점수')).toHaveText('1')
+    }
+    await passGate()
+    await page.clock.runFor(1500)
+    await expect(page.getByText('GAME OVER')).toBeVisible()
+    await expect.poll(() => best).toBe(1)
+    await other.goto('/')
+    await expect(other.getByTestId('user-number')).toContainText('1234')
+    await other.getByRole('button', { name: '미니게임' }).click()
+    await expect(other.getByLabel('최고 기록')).toHaveText('1')
+    await page.getByRole('button', { name: '다시 시작' }).click()
+    await expect(page.getByLabel('게임 점수')).toHaveText('0')
+    await page.clock.runFor(1500)
+    await expect(page.getByLabel('최고 기록')).toHaveText('1')
+    fail = true
+    best = 0
+    await page.getByRole('button', { name: '게임 나가기' }).click()
+    await page.getByRole('button', { name: '미니게임' }).click()
+    await page.getByRole('button', { name: '게임 시작' }).click()
+    await passGate()
+    await page.clock.runFor(1500)
+    await expect(page.getByText(/기록 저장에 실패/)).toBeVisible()
+    await page.getByRole('button', { name: '다시 시작' }).click()
+    await expect(page.getByLabel('최고 기록')).toHaveText('1')
+  } finally {
+    await other.close()
+  }
+})
+
+test('gift confirmation, retry and balance sync across browsers, empty balance blocks composing', async ({ page, browser, baseURL }) => {
+  const second = await browser.newPage({ baseURL })
+  const ids = new Set<string>()
+  let balance = 100
+  let attempts = 0
+  try {
+    for (const client of [page, second]) {
+      await seed(client)
+      await authRoutes(client)
+      await goodApi(client)
+      await client.route('http://localhost:8788/api/credits**', async route => {
+        const request = route.request()
+        if (request.method() === 'POST') {
+          const { recipientNumber, amount, requestId } = request.postDataJSON()
+          expect(recipientNumber).toBe('23456789')
+          expect(amount).toBe(100)
+          expect(requestId).toMatch(/^[a-f0-9-]{36}$/)
+          ids.add(requestId)
+          if (++attempts === 1) return route.abort()
+          balance -= amount
+        }
+        return route.fulfill({ json: { balance, messageCost: 1, history: balance ? [] : [
+          { id: 1, kind: 'sent', amount: 100, peer: '23456789', createdAt: new Date().toISOString() },
+        ] } })
+      })
+      await client.goto('/')
+      await expect(client.getByTestId('credit-balance')).toHaveText('100알')
+    }
+    await page.getByRole('button', { name: '알 관리' }).click()
+    const submit = page.getByRole('button', { name: '알 선물하기' })
+    await page.getByLabel('받는 번호').fill('12345678')
+    await page.getByLabel('선물할 알 수량').fill('100')
+    await submit.click()
+    await expect(page.getByText('자신에게 알을 선물할 수 없습니다.')).toBeVisible()
+    await page.getByLabel('받는 번호').fill('23456789')
+    page.once('dialog', dialog => dialog.dismiss())
+    await submit.click()
+    expect(attempts).toBe(0)
+    page.on('dialog', dialog => dialog.accept())
+    await submit.click()
+    await expect(page.getByText(/선물 결과를 확인하지 못했습니다/)).toBeVisible()
+    await submit.click()
+    await expect(page.getByText('선물 발송 23456789')).toBeVisible()
+    expect(ids.size).toBe(1)
+    await second.reload()
+    await expect(second.getByTestId('credit-balance')).toHaveText('0알')
+    await page.getByRole('button', { name: '문자함' }).click()
+    await page.getByRole('button', { name: '문자 작성' }).click()
+    await expect(page.getByText('보유한 알이 부족하여 문자를 보낼 수 없습니다.')).toBeVisible()
+    await expect(page.getByRole('button', { name: '문자 보내기' })).toBeDisabled()
+  } finally {
+    await second.close()
+  }
+})
+
 test('messages from account A appear in A’s outbox and B’s inbox after reload', async ({ page, browser, baseURL }) => {
   const bob = await browser.newPage({ baseURL })
   const bobId = '22222222-2222-4222-8222-222222222222'
@@ -311,13 +426,15 @@ test('messages from account A appear in A’s outbox and B’s inbox after reloa
         expect(JSON.parse(Buffer.from(jwt, 'base64url').toString()).sub).toBe(id)
         const path = new URL(request.url()).pathname
         if (path === '/api/users/me')
-          return route.fulfill({ json: { user: { userNumber: number, creditBalance: 0 } } })
+          return route.fulfill({ json: { user: { userNumber: number, creditBalance: 100 } } })
+        if (path === '/api/credits')
+          return route.fulfill({ json: { balance: number === senderNumber ? 100-stored.length : 100, messageCost: 1, history: [] } })
         if (request.method() === 'POST') {
           expect(number).toBe(senderNumber)
           expect(path).toBe('/api/messages')
-          expect(request.postDataJSON()).toEqual({ recipientNumber, content })
+          expect(request.postDataJSON()).toEqual({ recipientNumber, content, requestId: expect.any(String) })
           stored.push({ id: 1, senderNumber, recipientNumber, content, sentAt: '2026-12-01T00:00:00.000Z' })
-          return route.fulfill({ status: 201, json: { sent: true } })
+          return route.fulfill({ status: 201, json: { sent: true, credits: { balance: 99, messageCost: 1, history: [] } } })
         }
         const messages = stored.filter((message) => path.endsWith('/inbox')
           ? message.recipientNumber === number
@@ -336,6 +453,10 @@ test('messages from account A appear in A’s outbox and B’s inbox after reloa
     await page.getByRole('button', { name: '문자 보내기' }).click()
     await expect(page.getByText('문자를 보냈습니다.')).toBeVisible()
     await expect(page.getByText(content)).toBeVisible()
+    await page.getByRole('button', { name: '홈', exact: true }).click()
+    await expect(page.getByTestId('credit-balance')).toHaveText('99알')
+    await page.getByRole('button', { name: '문자함' }).click()
+    await page.getByRole('button', { name: '보낸 문자', exact: true }).click()
 
     await bob.goto('/')
     await bob.getByRole('button', { name: '문자함' }).click()
